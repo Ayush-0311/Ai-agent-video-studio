@@ -47,7 +47,7 @@ def resolve(cfg, language):
 def cache_identity(cfg, language):
     if cfg.voice_engine == 'bridge':
         # Legacy bridge consumes gender and raw pace, not direct-neural delivery/profile.
-        return ['bridge-narration-v2-omnivoice',cfg.image_url,language,cfg.voice_gender,cfg.speech_rate]
+        return ['omnivoice-only-v3',getattr(cfg,'compute_mode','colab'),cfg.image_url,language,cfg.voice_gender,cfg.speech_rate]
     return ['neural-narration-v2-word-timing',cfg.voice_engine,resolve(cfg,language),
             cfg.image_url if cfg.voice_engine=='bridge' else 'direct-online',cfg.voice_gender]
 

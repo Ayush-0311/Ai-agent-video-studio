@@ -19,6 +19,8 @@ from urllib.parse import urlsplit, parse_qs
 
 import requests
 import narration
+import local_gpu
+import local_setup
 import narration_pacing
 import speech_timing
 import realistic_presenter
@@ -28,8 +30,10 @@ import script_timing
 import video_brief
 import ready_script
 import instrumental
+import auto_specialists
+import animation
 from production_agents import direct_scenes, align_visuals, SPECIALISTS, specialist_review, revise_text
-from video_effects import VideoEffects, composition_graph
+from video_effects import VideoEffects, composition_graph, slice_effects
 from avatar_presenter import write_presenter, speech_levels, geometry as presenter_geometry, fit_text, background_filter, caption_box
 from fastapi import File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -48,12 +52,29 @@ class VoiceSettings(BaseModel):
     voice_gender: Literal['male', 'female'] = 'male'
     speech_rate: int = Field(-5, ge=-20, le=20)
     voice_engine: Literal['neural','bridge'] = 'bridge'
+
+    @model_validator(mode='after')
+    def use_omnivoice(self):
+        self.voice_engine = 'bridge'
+        self.voice_profile = 'auto'
+        return self
     voice_profile: Literal['auto','hi-madhur','hi-swara','en-prabhat','en-neerja','en-christopher','en-jenny'] = 'auto'
     voice_delivery: Literal['natural','calm','energetic'] = 'natural'
     voice_normalize: bool = True
 
 
+class LocalApproval(BaseModel):
+    token: str = Field(min_length=24,max_length=128)
+
+
+class ComputeMode(BaseModel):
+    mode: Literal['colab','local']
+    model: str = Field(default='',max_length=128)
+
+
 class Settings(VoiceSettings):
+    cloud_jobs: bool = False
+    compute_mode: Literal['colab','local']='colab'
     ollama_url: str = 'http://127.0.0.1:11434'
     model: str = 'qwen3.5:9b'
     image_url: str = ''
@@ -62,6 +83,11 @@ class Settings(VoiceSettings):
 
     @model_validator(mode='after')
     def valid_urls(self):
+        if self.compute_mode=='local':
+            self.cloud_jobs=False
+            self.ollama_url=local_gpu.OLLAMA
+            self.image_url=''
+            self.bridge_token=''
         self.ollama_url = self.ollama_url.strip().rstrip('/')
         self.image_url = self.image_url.strip().rstrip('/')
         self.bridge_token = self.bridge_token.strip()
@@ -87,6 +113,7 @@ class Settings(VoiceSettings):
                 if url and (target.scheme.lower(), target.hostname, target.port) != origin:
                     raise ValueError('Connection link belongs to a different server. Paste it into the Colab URL field.')
             self.ollama_url = self.image_url = f'{parts.scheme}://{parts.netloc}'
+            self.cloud_jobs=info.get('cloud_jobs')==1
             self.bridge_token, self.model = info['token'], info['model']
             if not self.bridge_token or not self.model.strip():
                 raise ValueError('Connection link is incomplete. Copy a fresh link from Colab.')
@@ -151,12 +178,12 @@ class Project(BaseModel):
     prompt: str = Field('', max_length=12000)
     language: Literal['en', 'hi', 'es', 'fr', 'de'] = 'en'
     aspect_ratio: Literal['16:9', '9:16', '1:1'] = '16:9'
-    resolution: Literal['720p', '1080p'] = '1080p'
+    resolution: Literal['720p', '1080p','2160p'] = '1080p'
     duration: int = Field(30, ge=10, le=180)
     duration_mode: Literal['content', 'target'] = 'content'
     narration_timing: Literal['natural', 'exact'] = 'exact'
     style: str = Field('cinematic photography, natural lighting', max_length=300)
-    generation_mode: Literal['images', 'motion', 'hybrid', 'avatar'] = 'images'
+    generation_mode: Literal['images', 'motion', 'hybrid', 'avatar', 'code', '3d'] = 'images'
     presenter_kind: Literal['illustrated', 'realistic'] = 'illustrated'
     presenter_asset_id: str = ''
     presenter_layout: Literal['side', 'pip-right', 'pip-left'] = 'side'
@@ -169,6 +196,7 @@ class Project(BaseModel):
     script_voice_gender: Literal['default','male','female'] = 'default'
     narration: bool = True
     research: bool = True
+    academic_sources: bool = False
     captions: bool = True
     brand: str = Field('', max_length=60)
     music_id: str = ''
@@ -176,7 +204,8 @@ class Project(BaseModel):
     denoise: bool = False
     color: Literal['natural', 'warm', 'vibrant', 'noir'] = 'natural'
     production_notes: dict = Field(default_factory=dict)
-    scenes: list[Scene] = Field(default_factory=list, max_length=30)
+    draft_preview: bool = False
+    scenes: list[Scene] = Field(default_factory=list, max_length=120)
 
     @model_validator(mode='after')
     def motion_budget(self):
@@ -199,7 +228,13 @@ def write_json(path, data):
         temp.replace(path)
 
 
+def local_active():
+    return (DATA/'local-active').is_file()
+
+
 def settings():
+    if local_active():
+        return Settings.model_validate_json((DATA/'local-settings.json').read_text('utf8'))
     path = DATA / 'settings.json'
     return Settings.model_validate_json(path.read_text('utf-8')) if path.exists() else Settings(
         ollama_url=os.getenv('SMARTEDIT_OLLAMA_BASE_URL', 'http://127.0.0.1:11434'),
@@ -377,15 +412,25 @@ def worker(jid, fn, project):
             job['finished_at'] = time.time()
             job['elapsed_seconds'] = round(max(0, job['finished_at']-job['started_at']), 2)
             write_json(path_for('jobs', jid), job)
+            path_for('pending',jid).unlink(missing_ok=True)
 
 
-def queue(kind, project, fn):
+def queue(kind, project, fn, options=None):
+    cfg=settings()
+    if cfg.cloud_jobs and not ENV.get('cloud'):
+        import cloud_jobs
+        fn=lambda jid,p:cloud_jobs.remote(sys.modules[__name__],jid,p,kind,options or {},cfg)
     jid = uuid.uuid4().hex
     job = {'id': jid, 'project_id': project.id, 'kind': kind, 'status': 'running', 'progress': 0,
            'queued_at': time.time(), 'events': []}
     with LOCK:
+        if local_setup.STATE['status']=='running':
+            raise HTTPException(409,'Wait for local AI setup to finish.')
         JOBS[jid] = job
         write_json(path_for('jobs', jid), job)
+    if cfg.cloud_jobs and not ENV.get('cloud'):
+        write_json(path_for('pending',jid),dict(project=project.model_dump(),options=options or {},
+                   session=cloud_jobs.session_key(cfg)))
     POOL.submit(worker, jid, fn, project.model_copy(deep=True))
     return job
 
@@ -455,6 +500,27 @@ def plan_ready_script(jid, project):
 
 
 def plan(jid, project):
+    if project.generation_mode in animation.MODES:
+        shots = None
+        if (project.generation_mode=='3d' and project.scene_mode=='auto'
+                and animation.theme(project.prompt)=='character'
+                and project.language in ('en','hi') and not any(c in project.prompt for c in ('@','"', '“'))
+                and not animation.cartoon.battle(project.prompt)
+                and (planner_runtime(settings()).get('ready') or local_active() and ENV.get('local_planner')==settings().model)):
+            event(jid,'Animation director','running','Planning character, setting and story with the connected planner.',5)
+            try:
+                shots=animation.cartoon.direct(project,chat)
+            except (RuntimeError,ValueError,TypeError,KeyError,AttributeError,requests.RequestException):
+                event(jid,'Animation director','running','Planner unavailable or returned unsupported shots. Using local direction.',15)
+            checkpoint(jid)
+        if not shots:
+            shots = animation.storyboard(project)
+        project.title = shots[0][0][:150]
+        project.scenes = [Scene(text=text, visual_prompt=brief, start=0, end=project.duration/len(shots))
+                          for text, brief in shots]
+        event(jid, 'Animation director', 'completed', f'Local {project.generation_mode} animation, {len(shots)} shots.', 95)
+        write_json(path_for('projects',project.id),project.model_dump())
+        return project.model_dump()
     if project.scene_mode == 'ready' or (project.scene_mode == 'auto' and ready_script.detected(project.prompt)):
         return plan_ready_script(jid,project)
     event(jid, 'Orchestrator', 'running', 'Routing the brief through writing, shot direction and storyboard checks.', 2)
@@ -481,7 +547,7 @@ def plan(jid, project):
     research = {'status': 'disabled', 'sources': []}
     if project.scene_mode == 'auto' and project.research and brief['needs_research']:
         event(jid, 'Reference lookup', 'running', 'Looking up introductory references for the topic and requested focus.', 3)
-        research = explainer_research.lookup(brief['search_query'], fallback_query=brief['topic'])
+        research = (explainer_research.combined if project.academic_sources else explainer_research.lookup)(brief['search_query'], fallback_query=brief['topic'])
         checkpoint(jid)
         event(jid, 'Reference lookup', 'completed',
               f"{len(research['sources'])} reference(s) retrieved; source links will be in the production report."
@@ -555,6 +621,13 @@ def plan(jid, project):
            'in every shot where that character appears. Vary wide/medium/close framing with a clear opening, '
            'development and ending, all specific to this topic. No generic filler or multi-shot montage inside a shot. '
            'Use the narration word budget above; let sentences flow naturally across shots.' if motion else ''))
+    routes = auto_specialists.route(project,brief)
+    dialogue = 'conversation_mode' in routes
+    if routes:
+        writer_system += ' Apply these editing decisions within the original word budget: ' + ' '.join(routes.values())
+        if 'viral_hook' in routes:
+            writer_system += ' Return opening_hook as the first spoken sentence of scene one in the requested language. Include it in the word budget.'
+        event(jid,'Automatic specialists','running',', '.join(k.replace('_',' ') for k in routes))
     writer_request = json.dumps({'topic_or_script': project.prompt, 'language': project.language,
             'target_seconds': project.duration, 'target_words': target_words,
             'measured_voice_words_per_second': round(measured_rate,3) if measured_rate is not None else None,
@@ -579,9 +652,12 @@ def plan(jid, project):
                                           'items':{'type':'string','minLength':1,'maxLength':65}})
     writer_schema = {'type':'object', 'additionalProperties':False, 'required':['title','scenes'],
         'properties':{'title':{'type':'string'}, 'scenes':{'type':'array',
-            'minItems':count if motion or segments else 1, 'maxItems':count if motion or segments else 30,
+            'minItems':count if motion or segments else 2 if dialogue else 1, 'maxItems':count if motion or segments else 30,
             'items':{'type':'object','additionalProperties':False,'required':list(scene_fields),
                      'properties':scene_fields}}}}
+    if 'viral_hook' in routes:
+        writer_schema['properties']['opening_hook']={'type':'string','minLength':1,'maxLength':180}
+        writer_schema['required'].append('opening_hook')
     # Repair malformed model output instead of discarding the user's production.
     data = None
     raw = None
@@ -616,6 +692,8 @@ def plan(jid, project):
         raw = data.get('scenes') if isinstance(data, dict) else None
         if not isinstance(raw, list) or not 1 <= len(raw) <= 30:
             validation_error = 'scenes must be a nonempty JSON array containing at most 30 scene objects'
+        elif dialogue and len(raw)<2:
+            validation_error = 'Use at least two scenes with alternating dialogue turns.'
         elif (motion or segments) and len(raw) != count:
             validation_error = f'scenes must contain exactly {count} items'
         elif any(not isinstance(item, dict) or not isinstance(item.get('visual_prompt'), str)
@@ -630,6 +708,9 @@ def plan(jid, project):
                                 slide_title=item.get('slide_title', '') if explainer else '',
                                 slide_points=item.get('slide_points', []) if explainer else [],
                                 end=project.duration / len(raw)) for item in raw]
+                automatic = auto_specialists.apply_plan(project,brief,routes,scenes,data.get('opening_hook'))
+                if 'viral_hook' in routes and not script_timing.narration_language_valid(scenes[0].text,project.language):
+                    raise ValueError('Write the opening in the selected language.')
             except ValueError as error:
                 validation_error = str(error)
                 continue
@@ -654,10 +735,12 @@ def plan(jid, project):
         **project.production_notes, 'video_brief':brief, 'research':research}}, deep=True)
     scenes, agent_report = direct_scenes(planning_context, scenes, chat,
         lambda *args: event(jid, *args), lambda: checkpoint(jid))
+    auto_specialists.direct(scenes,automatic,project.generation_mode)
     scenes, visual_report = align_visuals(planning_context, scenes, chat,
         lambda *args: event(jid, *args), lambda: checkpoint(jid), characters=agent_report.get('characters'))
     project.scenes = scenes
     project.production_notes = {**project.production_notes, 'video_brief':brief, 'research':research, 'agent_workflow':agent_report,
+                                'automatic_specialists':automatic,
                                 'visual_alignment':visual_report,
                                 'writing_budget':{'target_words':target_words,
                                     'measured_voice_words_per_second':measured_rate}}
@@ -685,6 +768,8 @@ def generate(jid, project):
 
 def motion_service(preset='balanced', include_profile=False):
     cfg = settings()
+    if cfg.compute_mode=='local':
+        return (cfg,{'engine':'local-wan2.1'}) if include_profile else cfg
     if not cfg.image_url:
         raise RuntimeError('Connect the updated Colab GPU notebook before generating motion video.')
     response = requests.get(cfg.image_url.rstrip('/') + '/health', headers=headers(cfg), timeout=15)
@@ -700,10 +785,13 @@ def motion_service(preset='balanced', include_profile=False):
 def motion_asset(jid, prompt, style, ratio, output, preset='balanced', progress_start=5, progress_span=60, following_prompts=None, source_image=None):
     """Poll short HTTP requests: GPU inference can outlast a tunnel request timeout."""
     cfg = settings()
+    if cfg.compute_mode=='local':
+        return local_gpu.render(prompt+', '+style,ratio,int(hashlib.sha256(prompt.encode()).hexdigest()[:8],16),
+            output,ENV['FFMPEG_PATH'],preset,True,lambda:checkpoint(jid))
     base = cfg.image_url.rstrip('/')
     remote_id = uuid.uuid4().hex
     payload = {'id': remote_id, 'prompt': prompt + ', ' + style, 'aspect_ratio': ratio,
-               'seed': int(hashlib.sha256(prompt.encode()).hexdigest()[:8], 16), 'preset': preset,
+               'seed': (int(hashlib.sha256(prompt.encode()).hexdigest()[:8], 16)+ENV.get('shot_retry',0))%2**32, 'preset': preset,
                'following_prompts': [(p + ', ' + style)[:5000] for p in (following_prompts or [])[:12]]}
     if source_image is not None:
         payload['source_image'] = base64.b64encode(Path(source_image).read_bytes()).decode('ascii')
@@ -772,13 +860,18 @@ def motion_asset(jid, prompt, style, ratio, output, preset='balanced', progress_
 
 def image_asset(prompt, style, ratio, output, reference=None):
     cfg = settings()
+    if cfg.compute_mode=='local':
+        if reference:
+            raise ValueError('Disable character reference for local ComfyUI.')
+        return local_gpu.render(prompt+', '+style,ratio,int(hashlib.sha256(prompt.encode()).hexdigest()[:8],16),
+            output,ENV['FFMPEG_PATH'],cfg.image_quality)
     if not cfg.image_url:
         raise RuntimeError('Image service is not configured. Add the Colab bridge URL in Settings, or upload an image for each scene.')
     dims = ({'16:9': (1344, 768), '9:16': (768, 1344), '1:1': (1024, 1024)} if cfg.image_quality=='high'
             else {'16:9': (1024, 576), '9:16': (576, 1024), '1:1': (768, 768)})[ratio]
     payload={'prompt': prompt + ', ' + style, 'width': dims[0], 'height': dims[1],
               'steps':40 if cfg.image_quality=='high' else 28,
-              'seed': int(hashlib.sha256(prompt.encode()).hexdigest()[:8], 16)}
+              'seed': (int(hashlib.sha256(prompt.encode()).hexdigest()[:8], 16)+ENV.get('shot_retry',0))%2**32}
     if reference:
         payload['reference_image']=base64.b64encode(reference.read_bytes()).decode('ascii')
     response = requests.post(cfg.image_url.rstrip('/') + '/image', headers=headers(cfg),json=payload, timeout=900)
@@ -793,10 +886,21 @@ def image_asset(prompt, style, ratio, output, reference=None):
         raise RuntimeError('Generated image could not be decoded. Retry this scene.')
 
 
+def spoken_text(text, language):
+    if language!='hi':
+        return text
+    import re
+    names={'AI':'ए आई','GPU':'जी पी यू','CPU':'सी पी यू','API':'ए पी आई','USB':'यू एस बी','WiFi':'वाई फाई','ML':'एम एल','VRAM':'वी रैम','RAM':'रैम'}
+    text=re.sub(r'(?<![A-Za-z0-9])('+'|'.join(names)+r')(?![A-Za-z0-9])',lambda m:names[m[0]],text)
+    return re.sub(r'(?<=\d)\s*%', ' प्रतिशत', text)
+
+
 def voice_asset(text, language, output, cfg=None):
+    text=spoken_text(text, language)
     cfg = cfg or settings()
-    if cfg.voice_engine == 'neural':
-        return narration.synthesize(text,language,output,cfg,ENV['FFMPEG_PATH'],run,probe)
+    if cfg.compute_mode=='local':
+        local_setup.omni_audio(text, language, cfg.voice_gender, cfg.speech_rate, output, ENV['FFMPEG_PATH'])
+        return True
     if not cfg.image_url:
         raise RuntimeError('Colab voice bridge is not configured. Run the updated GPU notebook, then connect it in Settings.')
     response = requests.post(cfg.image_url.rstrip('/')+'/voice', headers=headers(cfg),
@@ -804,6 +908,8 @@ def voice_asset(text, language, output, cfg=None):
     if response.status_code==404:
         raise RuntimeError('This Colab bridge has no voice endpoint. Run the updated SmartEdit notebook and reconnect.')
     response.raise_for_status()
+    if response.headers.get('X-SmartEdit-Voice-Provider') != 'omnivoice':
+        raise RuntimeError('OmniVoice required. Run the updated SmartEdit Colab notebook and reconnect.')
     if not response.headers.get('content-type','').startswith('audio/'):
         raise RuntimeError('Voice bridge returned non-audio content; no silent fallback was used.')
     output.write_bytes(response.content)
@@ -888,13 +994,15 @@ def scene_voice(project, scene, cache, prefix):
     if not scene.text.strip() or scene.mute or not project.narration:
         return None, 0.0
     cfg = settings()
-    if project.script_voice_gender!='default':
-        cfg=cfg.model_copy(update={'voice_gender':project.script_voice_gender,'voice_profile':'auto'})
-    key = hashlib.sha256(json.dumps([scene.text, project.language, narration.cache_identity(cfg,project.language)]).encode()).hexdigest()
+    gender=auto_specialists.speaker(project,scene,cfg.voice_gender if project.script_voice_gender=='default' else project.script_voice_gender)
+    override=project.script_voice_gender!='default' or gender!=cfg.voice_gender
+    if override:
+        cfg=cfg.model_copy(update={'voice_gender':gender,'voice_profile':'auto'})
+    key = hashlib.sha256(json.dumps([scene.text,spoken_text(scene.text,project.language), project.language, narration.cache_identity(cfg,project.language)]).encode()).hexdigest()
     voice = cache / (key + '.mp3')
     stale = cfg.voice_engine == 'neural' and voice.exists() and not speech_timing.load(voice, scene.text)
     if not voice.exists() or stale:
-        ok=voice_asset(scene.text,project.language,voice,cfg) if project.script_voice_gender!='default' else voice_asset(scene.text,project.language,voice)
+        ok=voice_asset(scene.text,project.language,voice,cfg) if override else voice_asset(scene.text,project.language,voice)
         if not ok:
             voice.unlink(missing_ok=True)
             raise RuntimeError(f'{prefix}: voice generation failed. Check Internet access or mute this scene explicitly.')
@@ -933,7 +1041,7 @@ def prepare_narration(jid, project, cache, budgets):
         prepared[index] = scene_voice(project, scene, cache, prefix)
         if budgets and prepared[index][1] > max(.05, budgets[index]-.12)*1.10:
             long.append(index)
-    adaptive = (bool(budgets) and project.scene_mode == 'auto'
+    adaptive = (project.generation_mode not in animation.MODES and bool(budgets) and project.scene_mode == 'auto'
                 and project.narration and all(not s.asset_id and not s.mute and s.volume > 0
                                               for s in project.scenes))
     if adaptive:
@@ -961,6 +1069,8 @@ def prepare_narration(jid, project, cache, budgets):
                 checkpoint(jid)
                 prepared[index] = scene_voice(project, scene, cache, f'Scene {index+1}')
         long = []
+    if long and project.generation_mode=='3d':
+        raise ValueError('The dialogue needs more time. Increase the video duration or shorten the lines.')
     if long:
         if project.scene_mode != 'auto':
             if project.scene_mode=='ready':
@@ -998,6 +1108,14 @@ def render(jid, project):
     if realistic and any(not s.asset_id or asset(s.asset_id)[0]['kind'] != 'video' for s in project.scenes):
         realistic_presenter.validate(project, sys.modules[__name__])
     ff = ENV['FFMPEG_PATH']
+    encode=local_gpu.codec(ENV.get('cloud_nvenc',False))
+    if local_active():
+        device=local_gpu.hardware(ff)
+        encode=local_gpu.codec(device['nvenc'])
+        event(jid,'Local GPU','running',device['gpu']+' · '+('NVENC' if device['nvenc'] else 'CPU encoding'),1)
+        project.production_notes['local_device']=device
+        if project.character_reference:
+            raise ValueError('Turn off character reference for local rendering.')
     event(jid, 'Preflight', 'running', 'Checking FFmpeg and media.', 2)
     run([ff, '-version'])
     folder = DATA / 'renders' / jid
@@ -1047,17 +1165,19 @@ def render(jid, project):
                 scene.speed*voice_tempos.get(i,1),cache,sys.modules[__name__])
     # Recheck after measured-voice repairs or manual narration edits. A changed prompt
     # changes the visual cache key, so unrelated old imagery cannot be reused by mistake.
-    aligned, visual_report = align_visuals(project, project.scenes, chat,
-        lambda *args: event(jid, *args), lambda: checkpoint(jid),
-        previous=project.production_notes.get('visual_alignment'),
-        characters=project.production_notes.get('agent_workflow',{}).get('characters'))
-    project.scenes = aligned
-    project.production_notes = {**project.production_notes,'visual_alignment':visual_report}
+    local_animation = project.generation_mode in animation.MODES
+    if not local_animation:
+        aligned, visual_report = align_visuals(project, project.scenes, chat,
+            lambda *args: event(jid, *args), lambda: checkpoint(jid),
+            previous=project.production_notes.get('visual_alignment'),
+            characters=project.production_notes.get('agent_workflow',{}).get('characters'))
+        project.scenes = aligned
+        project.production_notes = {**project.production_notes,'visual_alignment':visual_report}
     reference=None
     main_character=None
     workflow=project.production_notes.get('agent_workflow',{})
     characters=workflow.get('characters',[])
-    if project.character_reference and characters and project.generation_mode!='motion':
+    if project.character_reference and characters and (project.generation_mode!='motion' or ENV.get('cloud_ltx')):
         main_character=characters[0]
         cfg=settings()
         response=requests.get(cfg.image_url.rstrip('/')+'/health',headers=headers(cfg),timeout=15)
@@ -1075,7 +1195,7 @@ def render(jid, project):
             'scope':'Reference-conditioned scene images. Motion shots use shared written appearance; identity is not guaranteed.'}
     motion_checked = False
     motion_profile_data = {}
-    short = 720 if project.resolution == '720p' else 1080
+    short = int(project.resolution[:-1])
     width, height = {'16:9': (short*16//9,short), '9:16': (short,short*16//9), '1:1': (short,short)}[project.aspect_ratio]
     timeline, clips, elapsed = [], [], 0.0
     for index, scene in enumerate(project.scenes):
@@ -1103,8 +1223,17 @@ def render(jid, project):
                 inputs += ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
                 audio_index = 1
         else:
+            if source is None and local_animation:
+                generated_motion = True
+                seconds = budgets[index] if budgets else max((scene.end-scene.start)/scene.speed,
+                                                           prepared_voices.get(index,(None,0))[1])
+                event(jid,'Animation director','running',f'{prefix}: rendering local {project.generation_mode} animation.')
+                brief=scene.text if project.generation_mode=='code' else scene.visual_prompt or scene.text
+                speech=(prepared_voices.get(index,(None,0))[0],scene.speed*voice_tempos.get(index,1))
+                source=cached_animation(ff,cache,folder,project.generation_mode,width,height,seconds,brief,
+                                        lambda:checkpoint(jid),speech)
             if source is None:
-                scene_reference=reference if (not generated_motion and main_character and
+                scene_reference=reference if ((not generated_motion or motion_profile_data.get('image_to_video')) and main_character and
                     main_character['key'] in workflow.get('scene_characters',{}).get(scene.id,[])) else None
                 cache_parts=[
                     (str(motion_profile_data.get('engine', 'wan2.1'))+'-motion-v3') if generated_motion else 'sdxl-v2', scene.visual_prompt or scene.text,
@@ -1114,29 +1243,56 @@ def render(jid, project):
                     cache_parts+=['reference-v1',reference.name]
                 key = hashlib.sha256(json.dumps(cache_parts).encode()).hexdigest()
                 source = cache / (key + ('.mp4' if generated_motion else '.png'))
-                if not source.exists():
-                    if generated_motion:
-                        source_image = None
-                        if motion_profile_data.get('image_to_video'):
-                            image_key = hashlib.sha256(json.dumps(['ltx-source-v1', scene.visual_prompt or scene.text,
-                                project.style, project.aspect_ratio, settings().image_url]).encode()).hexdigest()
-                            source_image = cache/(image_key+'.png')
-                            if not source_image.exists():
-                                event(jid, 'Motion reference', 'running', f'{prefix}: creating the reference frame for LTX image-to-video.')
-                                image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source_image)
-                        motion_args = (jid, scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source,
-                            project.motion_preset, 5 + int(index/len(project.scenes)*65), 55/len(project.scenes),
-                            [s.visual_prompt or s.text for s in project.scenes[index+1:] if not s.asset_id]
-                            if project.generation_mode == 'motion' else [])
-                        if source_image is not None:
-                            motion_asset(*motion_args, source_image=source_image)
-                        else:
-                            motion_asset(*motion_args)
-                    else:
-                        if scene_reference:
-                            image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source,scene_reference)
-                        else:
-                            image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source)
+                for attempt in range(2 if ENV.get('cloud') else 1):
+                    checkpoint(jid)
+                    ENV['shot_retry']=attempt
+                    try:
+                        if not source.exists():
+                            if generated_motion:
+                                source_image = None
+                                if motion_profile_data.get('image_to_video'):
+                                    image_key = hashlib.sha256(json.dumps(['ltx-source-v2',scene_reference.name if scene_reference else '', scene.visual_prompt or scene.text,
+                                        project.style, project.aspect_ratio, settings().image_url]).encode()).hexdigest()
+                                    source_image = cache/(image_key+'.png')
+                                    if not source_image.exists():
+                                        event(jid, 'Motion reference', 'running', f'{prefix}: creating the reference frame for LTX image-to-video.')
+                                        extra_reference=(scene_reference,) if scene_reference else ()
+                                        image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source_image,*extra_reference)
+                                motion_args = (jid, scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source,
+                                    project.motion_preset, 5 + int(index/len(project.scenes)*65), 55/len(project.scenes),
+                                    [s.visual_prompt or s.text for s in project.scenes[index+1:] if not s.asset_id]
+                                    if project.generation_mode == 'motion' else [])
+                                if source_image is not None:
+                                    motion_asset(*motion_args, source_image=source_image)
+                                else:
+                                    motion_asset(*motion_args)
+                            else:
+                                if scene_reference:
+                                    image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source,scene_reference)
+                                else:
+                                    image_asset(scene.visual_prompt or scene.text, project.style, project.aspect_ratio, source)
+                        if ENV.get('cloud'):
+                            import cloud_quality
+                            problem=cloud_quality.inspect(sys.modules[__name__],source,generated_motion)
+                            if problem:
+                                source.unlink(missing_ok=True)
+                                raise ValueError(f'{prefix}: {problem}')
+                        break
+                    except (ValueError,RuntimeError,requests.RequestException) as exc:
+                        checkpoint(jid)
+                        if attempt or not ENV.get('cloud'):
+                            raise
+                        source.unlink(missing_ok=True)
+                        event(jid,'Quality review','running',f'{prefix}: retrying this shot once after {str(exc)[:100]}')
+                    finally:
+                        ENV.pop('shot_retry',None)
+                if ENV.get('cloud') and generated_motion and project.motion_preset=='quality':
+                    event(jid,'Enhancement','running',f'{prefix}: checking upscaling and motion smoothing.')
+                    try:
+                        source=cloud_quality.enhance(sys.modules[__name__],jid,source,cache)
+                    except Exception as exc:
+                        checkpoint(jid)
+                        event(jid,'Enhancement','skipped',f'Keeping validated original shot. {str(exc)[:100]}')
                 checkpoint(jid)
             duration = budgets[index] if budgets else (scene.end-scene.start)/scene.speed
             visual_input = ['-i', str(source)] if generated_motion else ['-loop', '1', '-framerate', '30', '-i', str(source)]
@@ -1209,10 +1365,12 @@ def render(jid, project):
             extra += ['-i',str(face)]
             graph += realistic_presenter.overlay_graph(width,height,project.presenter_layout,face_index,duration)
             video_label = '[withface]'
+        # Stream-copy concatenation requires the same pixel format and range across shots.
+        graph += f';{video_label}scale=out_range=tv:out_color_matrix=bt709,format=yuv420p,setsar=1[normalized]'
+        video_label = '[normalized]'
         clip = folder / f'clip_{index:03}.mp4'
         run([ff, '-y', '-v', 'error', *inputs, *extra, '-filter_complex', graph, '-map', video_label, '-map', f'{audio_index}:a:0',
-             '-af', af, '-t', str(duration), '-r', '30', '-c:v', 'libx264', '-preset', 'medium',
-             '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar','48000','-b:a', '192k', str(clip)], cwd=folder, timeout=max(600, int(duration * 6)))
+             '-af', af, '-t', str(duration), '-r', '30', *encode, '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-colorspace', 'bt709', '-c:a', 'aac', '-ar','48000','-b:a', '192k', str(clip)], cwd=folder, timeout=max(600, int(duration * 6)))
         # Use quantized encoded frame length, so captions/chapters stay on the exported timeline.
         actual = probe(clip)
         duration = float(next(s for s in actual['streams'] if s['codec_type']=='video')['duration'])
@@ -1242,10 +1400,20 @@ def render(jid, project):
     caption_files(folder, timeline if project.captions else [{**s,'text':''} for s in timeline], width, height, project.brand,
                   presenter=project.generation_mode == 'avatar',presenter_layout=project.presenter_layout)
     (folder/'concat.txt').write_text('\n'.join(f"file '{p.name}'" for p in clips), encoding='utf-8')
-    run([ff,'-y','-v','error','-f','concat','-safe','0','-i','concat.txt','-c','copy','joined.mp4'], folder)
+    if local_animation:
+        # Trim each AAC clip's padding before joining so delay cannot accumulate.
+        inputs=[arg for clip in clips for arg in ('-i',clip.name)]
+        parts=''.join(f'[{i}:a]apad,atrim=duration={timing["end"]-timing["start"]:.6f},asetpts=N/SR/TB[a{i}];'
+                      for i,timing in enumerate(timeline))
+        parts+=''.join(f'[a{i}]' for i in range(len(clips)))+f'concat=n={len(clips)}:v=0:a=1[dialogue]'
+        run([ff,'-y','-v','error',*inputs,'-filter_complex',parts,'-map','[dialogue]','dialogue.wav'],folder)
+        run([ff,'-y','-v','error','-f','concat','-safe','0','-i','concat.txt','-i','dialogue.wav',
+             '-map','0:v','-map','1:a','-c:v','copy','-c:a','pcm_s16le','joined.mov'],folder)
+    else:
+        run([ff,'-y','-v','error','-f','concat','-safe','0','-i','concat.txt','-c','copy','joined.mp4'], folder)
     checkpoint(jid)
     event(jid, 'Music + export', 'running', 'Encoding the final downloadable MP4.', 83)
-    command = [ff,'-y','-v','error','-i','joined.mp4']
+    command = [ff,'-y','-v','error','-i','joined.mov' if local_animation else 'joined.mp4']
     music=None
     if project.music_id:
         music_meta, music = asset(project.music_id)
@@ -1257,26 +1425,31 @@ def render(jid, project):
         project.production_notes['music']={'provider':'Local instrumental composer','preset':project.auto_music,
                                            'duration':elapsed,'ducked_under_voice':True}
     if music:
+        sync='aresample=async=1:first_pts=0,asetpts=N/SR/TB,' if local_animation else ''
         command += ['-stream_loop','-1','-i',str(music),'-filter_complex',
-            f'[0:a]asplit=2[voice][side];[1:a]volume={project.music_volume},afade=t=in:d=1,afade=t=out:st={max(0,elapsed-2)}:d=2[music];'
+            f'[0:a]{sync}asplit=2[voice][side];[1:a]volume={project.music_volume},afade=t=in:d=1,afade=t=out:st={max(0,elapsed-2)}:d=2[music];'
             '[music][side]sidechaincompress=threshold=0.025:ratio=8:attack=20:release=400[ducked];'
             '[voice][ducked]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]', '-map','0:v','-map','[a]']
     else:
         command += ['-map','0:v','-map','0:a']
+        if local_animation:
+            command += ['-af','aresample=async=1:first_pts=0,asetpts=N/SR/TB']
     overlays=any(s.overlay_text for s in project.scenes)
     if project.captions or project.brand or budgets or overlays or project.scenes[-1].fade_out:
-        final_filters = ['setpts=PTS-STARTPTS', 'fps=30'] if budgets else []
+        final_filters = ['setpts=N/(30*TB)', 'fps=30']
         if project.captions or project.brand or overlays:
             final_filters.append('ass=captions.ass')
         if project.scenes[-1].fade_out:
             final_filters.append(f'fade=t=out:st={max(0,elapsed-.65)}:d=0.65')
-        command += ['-vf',','.join(final_filters),'-c:v','libx264','-preset','medium','-crf','18']
+        command += ['-vf',','.join(final_filters),*encode]
     else:
         command += ['-c:v','copy']
     command += ['-c:a','aac','-ar','48000','-b:a','192k','-t',str(elapsed),'-movflags','+faststart','final.mp4']
-    run(command, folder)
+    run(command, folder, timeout=max(600,int(elapsed*(20 if short==2160 else 6))))
     info = probe(folder/'final.mp4')
     kinds = {s['codec_type'] for s in info['streams']}
+    if not any(s.get('codec_type')=='video' and (s.get('width'),s.get('height'))==(width,height) for s in info['streams']):
+        raise RuntimeError('Export resolution does not match the requested dimensions.')
     if not {'video','audio'} <= kinds or abs(float(info['format']['duration'])-elapsed)>.5:
         raise RuntimeError('Export validation failed: missing streams or incorrect duration.')
     if exact_target and abs(elapsed-project.duration) > 1/30:
@@ -1288,13 +1461,25 @@ def render(jid, project):
     has_sound = audible(folder/'final.mp4')
     expected_voice = any(voice is not None and project.scenes[i].volume > 0 and not project.scenes[i].mute
                          for i,(voice,_) in prepared_voices.items())
+    if ENV.get('cloud'):
+        if project.captions and any(t['text'].strip() for t in timeline) and not (folder/'captions.srt').stat().st_size:
+            raise RuntimeError('Captions missing from cloud export')
+        if any(t['end']<=t['start'] or t['end']>elapsed+.01 for t in timeline):
+            raise RuntimeError('Invalid cloud timeline')
+        if project.production_notes.get('dubbing') and not has_sound:
+            raise RuntimeError('Silent dubbed export')
     if expected_voice and not has_sound:
         raise RuntimeError('Export validation failed: enabled narration is silent.')
     audio_status = ('Narration included' if expected_voice else 'Source audio or music included') if has_sound else 'Silent video: narration off or clips muted'
     event(jid, 'Export validator', 'completed', 'Verified MP4 video/audio streams and duration.', 98)
+    extras={}
+    if project.production_notes.get('automatic_specialists') and project.scene_mode=='auto' and not project.draft_preview:
+        extras=auto_specialists.publish(project,timeline,folder,ff,run,probe,
+            lambda:checkpoint(jid),lambda *args:event(jid,*args))
+        project.production_notes['automatic_outputs']=extras
     metadata = {'project': project.model_dump(), 'timeline': timeline, 'duration': elapsed,
                 'audio_status': audio_status, 'voice_tempo_adjustments': voice_tempos,
-                'visual_generation': ('MuseTalk talking portrait or saved presenter source; supporting images and slides; no generated full-body gestures' if realistic else 'Illustrated presenter with speech-energy animation, supporting images and slides; not phoneme lip-sync' if project.generation_mode == 'avatar' else
+                'visual_generation': (f'Local {project.generation_mode} animation' if local_animation else 'MuseTalk talking portrait or saved presenter source; supporting images and slides; no generated full-body gestures' if realistic else 'Illustrated presenter with speech-energy animation, supporting images and slides; not phoneme lip-sync' if project.generation_mode == 'avatar' else
                                       f'Wan motion ({project.motion_preset} preset); export is resized' if project.generation_mode == 'motion' else
                                       f'Hybrid: first scene Wan motion ({project.motion_preset}), remaining scenes images / uploaded media' if project.generation_mode == 'hybrid' else 'Images with pan/zoom / uploaded media'),
                 'resolution': [width,height], 'caption_timing': sorted({s['caption_timing'] for s in timeline if s['text']}),
@@ -1318,6 +1503,7 @@ def render(jid, project):
     write_json(folder/'metadata.json', metadata)
     write_json(path_for('projects', project.id), project.model_dump())
     return {'video_url': f'/api/studio/jobs/{jid}/file/video', 'subtitles_url': f'/api/studio/jobs/{jid}/file/subtitles',
+            'extras':{key:f'/api/studio/jobs/{jid}/file/{key}' for key in extras},
             'metadata_url': f'/api/studio/jobs/{jid}/file/metadata', 'duration': elapsed, 'timeline': timeline,
             'audio_status': audio_status, 'project': project.model_dump(), 'scene_assets':scene_assets}
 
@@ -1425,6 +1611,8 @@ class TranscribeRequest(BaseModel):
 
 
 class DubRequest(BaseModel):
+    preserve_background: bool = False
+    auto_lipsync: bool = False
     project: Project
     scene_id: str
     target_language: Literal['en','hi','es','fr','de'] = 'hi'
@@ -1432,6 +1620,8 @@ class DubRequest(BaseModel):
 
 
 class VoicePreviewRequest(BaseModel):
+    alternate_speaker: bool = False
+    script_voice_gender: Literal['default','male','female'] = 'default'
     text: str = Field(min_length=1,max_length=500)
     language: Literal['en','hi','es','fr','de'] = 'hi'
 
@@ -1499,11 +1689,18 @@ def transcribe(jid, request):
         for index in range(len(parts)-1):
             parts[index].end = parts[index+1].start
         parts[-1].end = scene.end
+    # Preserve the original effect trajectory across speech boundaries and cuts.
+    span = scene.end - scene.start
+    for part in parts:
+        part.overlay_text = scene.overlay_text
+        part.effects = slice_effects(scene.effects, (part.start-scene.start)/span,
+                                    (part.end-scene.start)/span)
+    parts[-1].fade_out = scene.fade_out
     index = project.scenes.index(scene)
     project.scenes[index:index+1] = parts
     project.captions = True
-    if len(project.scenes)>30:
-        raise ValueError('Transcription exceeds 30 scenes. Trim the source into a shorter clip first.')
+    if len(project.scenes)>120:
+        raise ValueError('Transcription exceeds 120 scenes. Trim the source into a shorter clip first.')
     write_json(path_for('projects',project.id),project.model_dump())
     event(jid,'Scene detection + jump cuts','completed',f'{len(parts)} speech scenes. '+('Silence gaps removed.' if request.remove_silence else 'Original footage range preserved.'),95)
     return project.model_dump()
@@ -1516,7 +1713,7 @@ class SavedJob(BaseModel):
     model_config = {'extra': 'allow'}
     id: str = Field(pattern=r'^[a-f0-9]{32}$')
     project_id: str = Field(pattern=r'^[a-f0-9]{32}$')
-    kind: Literal['render','generate','storyboard','polish','agent','transcribe','visual','presenter_test','dub']
+    kind: Literal['render','generate','storyboard','polish','agent','transcribe','visual','presenter_test','dub','edit','visual_edit']
     status: Literal['running', 'queued', 'completed', 'failed', 'cancelled']
     progress: float = Field(0, ge=0, le=100, allow_inf_nan=False)
     events: list[dict] = Field(default_factory=list)
@@ -1550,6 +1747,8 @@ def saved_records(kind):
                             duration = model.result.get('duration')
                             if not isinstance(timeline, list) or not isinstance(duration, (int,float)) or not math.isfinite(duration) or duration <= 0:
                                 raise ValueError('Completed export is missing valid timing')
+                    elif model.kind in ('edit','visual_edit'):
+                        Project.model_validate(model.result['project'])
                     else:
                         Project.model_validate(model.result)
 
@@ -1565,9 +1764,16 @@ def saved_records(kind):
 def install(app, env):
     ENV.update(env)
     DATA.mkdir(exist_ok=True)
-    # A process restart cannot leave a persisted job pretending to run forever.
+    if local_active():
+        local_setup.resume()
+    # Reattach only to the original authenticated cloud session.
     for job in reversed(saved_records('jobs')):
         if job['status'] in ('running', 'queued'):
+            pending=path_for('pending',job['id'])
+            if pending.exists() and not job.get('cancel_requested'):
+                import cloud_jobs
+                if cloud_jobs.restore(sys.modules[__name__],job,pending):
+                    continue
             job.update(status='failed', error='Backend restarted. Saved storyboard and cached assets are intact; retry.')
             write_json(path_for('jobs', job['id']), job)
         JOBS[job['id']] = job
@@ -1583,7 +1789,7 @@ def install(app, env):
             ident = agent['agent_id']
             capability, note = 'Integrated action', 'Uses current project settings; external model availability is checked when requested.'
             if ident in SPECIALISTS:
-                capability, note = 'Specialist brief', 'Dedicated validated recommendations saved to the project; existing text and media are unchanged.'
+                capability, note = 'Auto + review', 'Runs when applicable in Auto shots. This individual button requests a separate review without changing the timeline.'
             elif ident == 'lip_sync':
                 capability, note = 'Optional Colab model', 'Opens automatic talking-avatar setup: enter a topic, enable MuseTalk in Colab, then test five seconds. The face is AI-generated; no upload is needed. Live GPU inference must pass before relying on the output.'
             elif ident == 'layout_planner':
@@ -1609,22 +1815,22 @@ def install(app, env):
     def create_specialist(request: AgentRequest):
         if not request.project.scenes:
             raise HTTPException(400, 'Create or upload scenes before running this specialist.')
-        return queue('agent', request.project, lambda jid,p:run_specialist(jid,p,request.agent,request.language))
+        return queue('agent', request.project, lambda jid,p:run_specialist(jid,p,request.agent,request.language),request.model_dump(exclude={'project'}))
 
     @app.post('/api/studio/transcribe')
     def create_transcription(request: TranscribeRequest):
-        return queue('transcribe',request.project,lambda jid,project:transcribe(jid,request.model_copy(update={'project':project})))
+        return queue('transcribe',request.project,lambda jid,project:transcribe(jid,request.model_copy(update={'project':project})),request.model_dump(exclude={'project'}))
 
     @app.post('/api/studio/dub')
     def create_dub(request: DubRequest):
         import dubbing
         if request.target_language == request.project.language:
             raise HTTPException(400, 'Choose a different target language for translation.')
-        return queue('dub', request.project, lambda jid,p:dubbing.dub(jid,request.model_copy(update={'project':p}),sys.modules[__name__]))
+        return queue('dub', request.project, lambda jid,p:dubbing.dub(jid,request.model_copy(update={'project':p}),sys.modules[__name__]),request.model_dump(exclude={'project'}))
 
     @app.post('/api/studio/visual')
     def create_scene_visual(request: TranscribeRequest):
-        return queue('visual',request.project,lambda jid,project:create_visual(jid,project,request.scene_id))
+        return queue('visual',request.project,lambda jid,project:create_visual(jid,project,request.scene_id),request.model_dump(exclude={'project'}))
 
     @app.post('/api/studio/voice-preview')
     def preview_voice(request: VoicePreviewRequest):
@@ -1633,6 +1839,10 @@ def install(app, env):
         output.parent.mkdir(exist_ok=True)
         try:
             cfg = settings()
+            if request.script_voice_gender != 'default':
+                cfg = cfg.model_copy(update={'voice_gender':request.script_voice_gender,'voice_profile':'auto'})
+            if request.alternate_speaker:
+                cfg=cfg.model_copy(update={'voice_gender':'female' if cfg.voice_gender=='male' else 'male','voice_profile':'auto'})
             if not voice_asset(request.text,request.language,output,cfg):
                 raise RuntimeError('Voice generation failed.')
             if not audible(output):
@@ -1640,17 +1850,67 @@ def install(app, env):
             info = probe(output)
             write_json(path_for('assets',ident),{'id':ident,'extension':'.mp3','kind':'audio',
                 'name':'Voice preview','duration':float(info['format']['duration']),'has_audio':True})
-            return {'url':f'/api/studio/assets/{ident}', 'voice':narration.resolve(cfg,request.language) if cfg.voice_engine=='neural' else {'voice':'Colab bridge · '+cfg.voice_gender}}
+            return {'url':f'/api/studio/assets/{ident}', 'voice':{'voice':'OmniVoice · '+cfg.voice_gender}}
         except Exception as exc:
             output.unlink(missing_ok=True)
             raise HTTPException(502,str(exc))
+
+    @app.get('/api/studio/local-setup/plan')
+    def setup_plan():
+        if not local_active():
+            raise HTTPException(409,'Select This PC before scanning.')
+        return local_setup.preview()
+
+    @app.get('/api/studio/local-setup/status')
+    def setup_status():
+        with local_setup.LOCK:
+            return dict(local_setup.STATE)
+
+    @app.post('/api/studio/local-setup/install')
+    def setup_install(value: LocalApproval):
+        def select_model(name):
+            with LOCK:
+                cfg=settings().model_copy(update={'model':name})
+                write_json(DATA/'local-settings.json',cfg.model_dump())
+        with LOCK:
+            if not local_active() or any(j['status'] in ('running','queued') for j in JOBS.values()):
+                raise HTTPException(409,'Select This PC and finish running jobs first.')
+            try:
+                return local_setup.start(value.token,select_model)
+            except ValueError as exc:
+                raise HTTPException(409,str(exc)) from exc
+
+    @app.put('/api/studio/compute')
+    def compute(value: ComputeMode):
+        with LOCK:
+            if any(j['status'] in ('running','queued') for j in JOBS.values()):
+                raise HTTPException(409,'Wait for the current job before switching devices.')
+            if local_setup.STATE['status']=='running':
+                raise HTTPException(409,'Wait for local AI setup to finish.')
+            marker=DATA/'local-active'
+            if value.mode=='local':
+                path=DATA/'local-settings.json'
+                cfg=Settings.model_validate_json(path.read_text('utf8')) if path.exists() else Settings(
+                    compute_mode='local',model='qwen2.5:3b',voice_engine='bridge')
+                if value.model.strip():
+                    cfg.model=value.model.strip()
+                write_json(path,cfg.model_dump())
+                first_switch=not marker.exists()
+                marker.touch()
+                if first_switch and DATA==local_setup.ROOT.parent:
+                    local_setup.resume()
+            else:
+                marker.unlink(missing_ok=True)
+            return settings().model_dump()
 
     @app.put('/api/studio/settings')
     def put_settings(value: Settings):
         with LOCK:
             if any(j['status'] in ('running','queued') for j in JOBS.values()):
                 raise HTTPException(409, 'Wait for the current job before changing AI services.')
-            write_json(DATA/'settings.json', value.model_dump())
+            if (value.compute_mode=='local')!=local_active():
+                raise HTTPException(409,'Device changed. Reload settings before saving.')
+            write_json(DATA/('local-settings.json' if local_active() else 'settings.json'), value.model_dump())
         return {'saved': True}
 
     @app.put('/api/studio/voice-settings')
@@ -1659,7 +1919,7 @@ def install(app, env):
             if any(j['status'] in ('running','queued') for j in JOBS.values()):
                 raise HTTPException(409, 'Wait for the current job before changing narration settings.')
             cfg = settings().model_copy(update=value.model_dump())
-            write_json(DATA/'settings.json', cfg.model_dump())
+            write_json(DATA/('local-settings.json' if local_active() else 'settings.json'), cfg.model_dump())
         return {'saved':True}
 
     @app.get('/api/studio/presenter-status')
@@ -1693,6 +1953,24 @@ def install(app, env):
             failure = connection_failure(exc, 'Language model')
             result['services']['language_model'] = failure
             result['errors'].append(failure['message'])
+        if cfg.compute_mode=='local':
+            result.update(local_gpu.hardware(ENV.get('FFMPEG_PATH')))
+            voices=['hi','en','es','fr','de'] if local_setup.speech_ready() else []
+            result.update(compute_mode='local',voice=bool(voices),
+                          local_voices=voices,voice_provider='omnivoice' if voices else None,
+                          motion_presets=['preview','balanced','quality'])
+            ENV['local_planner']=cfg.model if result['ollama'] else None
+            if result['ollama']:
+                result['services']['language_model']['message']='Local model installed. Inference not tested.'
+            else:
+                result['services']['language_model']={'status':'model_missing','message':'Start Ollama and select an installed planner.'}
+                result['errors']=['Start local Ollama and select an installed model.']
+            try:
+                models=local_gpu.inventory()
+                result.update(models,image=bool(models['image_model']),video_available=bool(models['motion_model']))
+            except (requests.RequestException,RuntimeError,ValueError,KeyError,TypeError) as exc:
+                result['errors'].append('Start ComfyUI with CUDA on port 8188.')
+            return result
         if cfg.image_url:
             try:
                 response = requests.get(cfg.image_url.rstrip('/')+'/health', headers=headers(cfg), timeout=10)
@@ -1701,8 +1979,13 @@ def install(app, env):
                 if not isinstance(data, dict) or not any(key in data for key in ('image_ready', 'voice_ready', 'video_available')):
                     raise ValueError('Not a SmartEdit bridge response')
                 result['bridge_connected'] = True
+                result['cloud_jobs']=bool(cfg.cloud_jobs and data.get('cloud_jobs')==1)
+                if cfg.cloud_jobs and not result['cloud_jobs']:
+                    result['errors'].append('Cloud processing requires the updated Colab notebook.')
                 result['image'] = data.get('image_ready') is True
-                result['voice'] = data.get('voice_ready') is True if cfg.voice_engine == 'bridge' else narration.available()
+                result['voice'] = data.get('voice_ready') is True and data.get('voice_engine')=='omnivoice'
+                if data.get('voice_ready') and not result['voice']:
+                    result['errors'].append('OmniVoice required. Update and reconnect the Colab notebook.')
                 result['video_available'] = data.get('video_available') is True
                 result['video_tested'] = data.get('video_tested') is True
                 result['motion_presets'] = data.get('motion_presets', [])
@@ -1767,13 +2050,7 @@ def install(app, env):
             result['planner_ready'] = result['ollama']
             result['services']['bridge'] = {'status': 'not_configured'}
             result['errors'].append('Image / motion / voice bridge URL is missing. Paste the complete ONE-PASTE connection link.')
-        if cfg.voice_engine == 'neural':
-            result['voice'] = narration.available()
-            result['voice_provider'] = 'direct_neural'
-            result['services']['voice'] = {'status':'available' if result['voice'] else 'missing_runtime',
-                'message':'Direct neural voice uses Internet on this PC. Use Hear voice sample to verify synthesis.'}
-        else:
-            result['voice_provider'] = 'colab_bridge'
+        result['voice_provider'] = 'omnivoice' if result['voice'] else None
         if result['planner_ready'] and result['ollama']:
             result['services']['language_model'] = {'status':'ready'}
         return result
@@ -1799,6 +2076,9 @@ def install(app, env):
     @app.post('/api/studio/edit')
     def edit_video(request: EditRequest):
         import sys
+        if settings().cloud_jobs:
+            job=queue('edit',request.project,None,request.model_dump(exclude={'project'}))
+            return dict(status='queued',job_id=job['id'])
         from edit_agent import compile_edit
         try:
             return compile_edit(request, sys.modules[__name__])
@@ -1854,6 +2134,10 @@ def install(app, env):
         if current['status']!='completed' or current['kind'] not in ('render', 'generate', 'presenter_test', 'dub'):
             raise HTTPException(409,'A validated completed render is required.')
         names = {'video':('final.mp4','video/mp4'), 'subtitles':('captions.srt','application/x-subrip'), 'metadata':('metadata.json','application/json')}
+        if kind in auto_specialists.FILES:
+            if kind not in current.get('result',{}).get('extras',{}) or not (DATA/'renders'/ident/auto_specialists.FILES[kind][0]).is_file():
+                raise HTTPException(404,'Optional export unavailable.')
+            names[kind]=auto_specialists.FILES[kind]
         if kind not in names:
             raise HTTPException(404,'Unknown export.')
         if current['kind'] == 'presenter_test' and kind != 'video':
@@ -1942,3 +2226,31 @@ def install(app, env):
     from fastapi.staticfiles import StaticFiles
     for directory in ('frontend','agents'):
         app.mount('/'+directory,StaticFiles(directory=Path(__file__).resolve().parent.parent/directory),name=directory)
+
+
+def cached_animation(ff,cache,folder,mode,width,height,seconds,brief,check,speech):
+    import uuid
+    model=animation.cartoon.model_path(brief) if mode=='3d' else None
+    def digest(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest() if path else None
+    identity=['animation-v2',mode,width,height,seconds,brief,digest(model),digest(speech[0]),speech[1],
+              digest(animation.__file__),digest(animation.cartoon.__file__),
+              digest(animation.cartoon.ROOT/'scripts/cartoon.mjs')]
+    key=hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    source=cache/(key+'.mp4')
+    check()
+    if source.is_file():
+        try:
+            if any(v.get('codec_type')=='video' and v.get('width')==width and v.get('height')==height
+                   and abs(float(v['duration'])-seconds)<.1 for v in probe(source)['streams']):
+                return source
+        except (ValueError,KeyError,RuntimeError,subprocess.SubprocessError):
+            pass
+    tmp=folder/(uuid.uuid4().hex+'.mp4')
+    try:
+        animation.render(ff,tmp,mode,width,height,seconds,brief,check,speech)
+        check()
+        tmp.replace(source)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return source

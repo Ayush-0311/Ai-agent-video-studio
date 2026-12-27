@@ -13,9 +13,15 @@ app.whenReady().then(async () => {
         const result = await win.webContents.executeJavaScript(`(async()=>{
       let checks=0;const check=(condition,message)=>{checks++;if(!condition)throw new Error(message);};
       document.getElementById('gen-presenter-kind').value='illustrated';
-      check(document.getElementById('gen-video-mode').value==='hybrid','Hybrid default missing');
+      check(document.getElementById('gen-video-mode').value==='auto','Auto default missing');
       check(document.getElementById('gen-video-duration').value==='20','20 second default missing');
       const mode=document.getElementById('gen-video-mode'),duration=document.getElementById('gen-video-duration');
+      const idea=document.getElementById('gen-video-prompt');
+      for (const [prompt,engine] of [['Blue robot finds a crystal','3D animation'],['Bar chart 20 40','Code animation'],['3D robot racing cars','Full AI motion'],['Explain robotics','Image story'],['Flame guardian vs horned warrior in a karate fight','3D animation'],['3D Saturn','3D animation'],['Ek gaon mein gulabi khargosh aur titli','3D animation'],['3D cartoon fox jumps','3D animation'],['@Pip.glb walks','3D animation'],['Cinematic footage of a train','Full AI motion']]) {
+        idea.value=prompt;idea.dispatchEvent(new Event('input'));
+        check(document.getElementById('gen-mode-help').textContent.includes(engine),'Routing failed for '+prompt);
+      }
+      idea.value='';
       mode.value='images';mode.dispatchEvent(new Event('change'));
       check(duration.max==='180','Image mode duration lost');
       duration.value='120';mode.value='motion';mode.dispatchEvent(new Event('change'));
@@ -79,6 +85,31 @@ app.whenReady().then(async () => {
       // Exercise the real Generate button handler with isolated HTTP fixtures.
       // No external model or live project writes occur in this check.
       const originalFetch=window.fetch,calls=[];
+      {
+        const select=document.getElementById('compute-device'), original=window.fetch;
+        let mode='colab';
+        window.fetch=async(url,options={})=>{
+          const route=new URL(url).pathname.split('/').pop();
+          if(route==='compute')mode=JSON.parse(options.body).mode;
+          if(route==='plan')return new Response(JSON.stringify({token:'test',gpu:'RTX',vram_mb:6144,ram:16,items:[{label:'Ollama',download:2**30}],notes:[],download:2**30,disk:2**31,required:3*2**30,free:2**30,allowed:false}));
+          if(route==='install')throw new Error('Unconfirmed install request');
+          return new Response(JSON.stringify(route==='health'?{compute_mode:mode,ffmpeg:true,gpu:'RTX test',vram_mb:6144,nvenc:true,models:['test'],errors:[],local_voices:['hi'],ollama:true,services:{}}:{compute_mode:mode,model:'test',ollama_url:'http://127.0.0.1:11434',image_url:'',bridge_token:''}));
+        };
+        try{
+          for(const device of ['local','colab']){
+            select.value=device;select.dispatchEvent(new Event('change'));
+            for(let n=0;n<100&&select.disabled;n++)await new Promise(r=>setTimeout(r,10));
+            check(mode===device && document.getElementById('local-controls').hidden===(device==='colab'),'Device switch failed '+device);
+            if(device==='local'){
+              check(document.getElementById('setup-review').open,'Storage warning missing');
+              check(document.getElementById('setup-confirm').disabled,'Insufficient storage must prevent installation');
+              document.getElementById('setup-cancel').click();
+              check(!document.getElementById('setup-review').open,'Cancel failed');
+            }
+            if(device==='local')check(document.getElementById('local-summary').textContent.includes('NVENC'),'GPU summary missing');
+          }
+        }finally{window.fetch=original;}
+      }
       // Wrong-field paste and stale-session authentication must be recoverable.
       {
         const input=id=>document.getElementById(id);
@@ -137,28 +168,24 @@ app.whenReady().then(async () => {
           const route=new URL(url).pathname.replace('/api/studio','');
           if(route==='/local-health')return new Response(JSON.stringify({production_api:17}));
           if(route==='/voice-settings'&&options.method==='PUT'){preferences=JSON.parse(options.body);return new Response('{}');}
-          if(route==='/voice-preview'){previewBody=JSON.parse(options.body);return new Response(JSON.stringify({url:'/api/studio/assets/voice-fixture',voice:{voice:'hi-IN-SwaraNeural',profile_matched:true}}));}
+          if(route==='/voice-preview'){previewBody=JSON.parse(options.body);return new Response(JSON.stringify({url:'/api/studio/assets/voice-fixture',voice:{voice:'OmniVoice · female',profile_matched:true}}));}
           throw new Error('Unexpected voice preview route '+route);
         };
         try{
-          el('studio-voice-engine').value='neural';el('studio-voice-engine').dispatchEvent(new Event('change'));
-          el('studio-voice-profile').value='hi-swara';el('studio-voice-profile').dispatchEvent(new Event('change'));
-          el('studio-voice-delivery').value='calm';el('studio-voice-normalize').value='true';
-          check(el('studio-voice-language').value==='hi','Named Hindi voice did not select Hindi sample');
+          el('studio-voice-language').value='hi';
+          el('studio-voice-gender').value='female';
           await el('studio-save-voice').onclick();
-          check(preferences.voice_profile==='hi-swara'&&!('ollama_url' in preferences),'Voice save depends on or changes Colab settings');
+          check(preferences.voice_gender==='female'&&!('ollama_url' in preferences),'Voice save depends on or changes Colab settings');
           await el('studio-hear-voice').onclick();
-          check(preferences.voice_profile==='hi-swara'&&preferences.voice_engine==='neural'&&preferences.voice_delivery==='calm'&&preferences.voice_normalize,'Voice settings were lost before preview');
+          check(preferences.voice_gender==='female'&&preferences.voice_engine==='bridge'&&preferences.voice_profile==='auto','Voice settings were lost before preview');
           check(previewBody.language==='hi'&&previewBody.text.includes('नमस्ते'),'Wrong sample language sent');
-          check(el('studio-voice-sample').src.endsWith('/voice-fixture')&&el('studio-voice-result').textContent.includes('Swara'),'Playable named sample missing');
+          check(el('studio-voice-sample').src.endsWith('/voice-fixture')&&el('studio-voice-result').textContent.includes('OmniVoice'),'Playable named sample missing');
           check(!el('studio-hear-voice').disabled,'Voice preview button stayed disabled');
-          check(el('studio-voice-engine').tagName==='SELECT'&&el('studio-voice-engine').value==='neural','Voice engine preference was not preserved');
+          check(el('studio-voice-engine').tagName==='SELECT'&&el('studio-voice-engine').value==='bridge','Voice engine preference was not preserved');
           el('studio-voice-engine').value='bridge';el('studio-voice-engine').dispatchEvent(new Event('change'));
           check(el('studio-voice-profile').disabled&&el('studio-voice-delivery').disabled,'Edge-only settings remain active for OmniVoice');
           await el('studio-save-voice').onclick();
           check(preferences.voice_engine==='bridge','OmniVoice bridge selection was not saved');
-          el('studio-voice-engine').value='neural';el('studio-voice-engine').dispatchEvent(new Event('change'));
-          check(!el('studio-voice-profile').disabled&&!el('studio-voice-delivery').disabled,'Named voice controls are disabled');
           check(SmartEditStudio.fresh().narration_timing==='exact','New videos should fit narration to the selected duration');
           {
             const names=['gen-video-prompt','gen-video-duration','gen-video-mode','gen-video-lang','gen-video-ratio','edit-ai-scene-type','gen-narration-timing','gen-auto-music'];
@@ -180,7 +207,6 @@ app.whenReady().then(async () => {
             el('gen-video-mode').dispatchEvent(new Event('change'));
             el('edit-ai-scene-type').dispatchEvent(new Event('change'));
           }
-          el('studio-voice-engine').value='neural';el('studio-voice-engine').dispatchEvent(new Event('change'));
           el('studio-voice-profile').value='auto';el('studio-voice-delivery').value='natural';
         }finally{window.fetch=originalFetch;HTMLMediaElement.prototype.play=originalPlay;}
       }
@@ -368,6 +394,12 @@ app.whenReady().then(async () => {
         check(transcribed===null&&!SmartEditStudio.getProject().captions,'Direct editor import unexpectedly transcribed');
         let dubbed;
         const toggle=document.getElementById('upload-translate');toggle.checked=true;toggle.dispatchEvent(new Event('change'));
+        const sourceLanguage=document.getElementById('upload-language');
+        const dubLanguage=document.getElementById('upload-target-language');
+        sourceLanguage.value='hi';sourceLanguage.dispatchEvent(new Event('change'));
+        check(dubLanguage.value==='en'&&dubLanguage.querySelector('option[value=hi]').disabled,'Hindi input defaults to Hindi output');
+        sourceLanguage.value='en';sourceLanguage.dispatchEvent(new Event('change'));
+        check(dubLanguage.value==='hi'&&document.getElementById('upload-caption-label').textContent.includes('Hindi'),'English to Hindi caption label mismatch');
         check(!document.getElementById('upload-target-wrap').hidden,'Dubbing language control hidden');
         check(document.getElementById('upload-action-label').textContent==='Translate & dub video','Dubbing action label missing');
         document.getElementById('upload-language').value='en';
@@ -383,7 +415,7 @@ app.whenReady().then(async () => {
           return new Response(JSON.stringify(body));
         };
         await startProcessingFlow();
-        check(dubbed?.project.language==='en'&&dubbed.target_language==='hi'&&dubbed.captions,'Dubbing options did not reach backend');
+        check(dubbed?.project.language==='en'&&dubbed.target_language==='hi'&&dubbed.captions&&dubbed.preserve_background&&dubbed.auto_lipsync,'Dubbing options did not reach backend');
         check(SmartEditStudio.getProject().language==='hi'&&window.lastVideoDownloadUrl,'Dubbed export not loaded');
         toggle.checked=false;toggle.dispatchEvent(new Event('change'));
         check(document.getElementById('upload-target-wrap').hidden,'Dubbing controls remain active on ordinary import');
@@ -403,9 +435,19 @@ app.whenReady().then(async () => {
         check(activity.textContent.includes('Activity unavailable')&&activity.querySelector('button').textContent==='Retry'&&!activity.querySelector('.stat-kpi'),'Analytics displays fabricated success while offline');
       }finally{window.fetch=originalFetch;}
       // Every agent card must dispatch to the production adapter, never legacy simulated handlers.
-      const savedHandlers={ask:window.smartEditAsk,generate:window.triggerFullVideoGeneration,plan:window.generateScriptWithAI,export:window.startExport,audio:window.addAudioTrack};
+      const savedHandlers={ask:window.smartEditAsk,generate:window.triggerFullVideoGeneration,plan:window.generateScriptWithAI,export:window.startExport,audio:window.addAudioTrack,dispatch:window.triggerAgent};
+      const testedCards=new Set();
       try{
         const hit=[],agentJob='7'.repeat(32);let requestProject,agentRequest;
+        const clickCard=async id=>{
+          const card=document.getElementById('run-btn-'+id);
+          let pending;
+          window.triggerAgent=(actual,button)=>{
+            if(actual===id && button===card) pending=savedHandlers.dispatch(actual,button);
+          };
+          try {card.click();check(!!pending,'Card did not dispatch '+id);await pending;testedCards.add(id);}
+          finally {window.triggerAgent=savedHandlers.dispatch;}
+        };
         window.smartEditAsk=async()=> 'hi';
         window.fetch=async(url,options={})=>{
           const route=new URL(url).pathname.replace('/api/studio','');let body={};
@@ -416,7 +458,7 @@ app.whenReady().then(async () => {
             requestProject.production_notes={specialists:{[agentRequest.agent]:{summary:'Scoped review'}}};body={id:agentJob};hit.push(agentRequest.agent);
           }else if(route==='/transcribe'||route==='/visual'){
             requestProject=JSON.parse(options.body).project;body={id:agentJob};hit.push(route);
-          }else if(route==='/voice-preview'){hit.push('voice');body={url:'/api/studio/assets/sample'};}
+          }else if(route==='/voice-preview'){hit.push('voice');agentRequest=JSON.parse(options.body);body={url:'/api/studio/assets/sample'};}
           else if(route==='/jobs/'+agentJob)body={status:'completed',progress:100,events:[],result:requestProject};
           else if(route==='/projects'||route==='/jobs')body=[];
           else throw new Error('Agent used unexpected route '+route);
@@ -424,26 +466,38 @@ app.whenReady().then(async () => {
         };
         const specialistIds=['layout_planner','script_optimizer','multi_language','viral_hook','seo_metadata','thumbnail_gen','broll_suggestion','emotion_analysis','slide_generator','conversation_mode','viral_clip','avatar_generator','chapter_marker'];
         for(const id of specialistIds){
-          SmartEditStudio.loadProject(structuredClone(p));await triggerAgent(id);
+          SmartEditStudio.loadProject(structuredClone(p));await clickCard(id);
           check(agentRequest.agent===id&&hit.includes(id),'Specialist not independently dispatched: '+id);
           check(SmartEditStudio.getProject().scenes[0].text===p.scenes[0].text,'Review unexpectedly rewrote scene text');
           if(id==='multi_language')check(agentRequest.language==='hi','Translation target missing');
           document.querySelectorAll('.modal-overlay.open').forEach(e=>e.remove());
         }
         for(const id of ['caption','scene_detection','jump_cut','image_generator','voice']){
-          SmartEditStudio.loadProject(structuredClone(p));selectClip(1);const before=hit.length;
-          await triggerAgent(id);check(hit.length===before+1,'Media agent not dispatched: '+id);
+          SmartEditStudio.loadProject({...structuredClone(p),script_voice_gender:'female'});selectClip(1);const before=hit.length;
+          await clickCard(id);check(hit.length===before+1,'Media agent not dispatched: '+id);
+          if(id==='voice')check(agentRequest.script_voice_gender==='female','Voice sample ignored script voice');
           document.querySelectorAll('.modal-overlay.open').forEach(e=>e.remove());
         }
         window.triggerFullVideoGeneration=async()=>hit.push('orchestrator');window.generateScriptWithAI=async()=>hit.push('script');
         window.startExport=async()=>hit.push('export');window.addAudioTrack=()=>hit.push('music');
-        for(const id of ['orchestrator','script','compositor','export_optimizer','music_sound']){const before=hit.length;await triggerAgent(id);check(hit.length===before+1,'Workflow agent disconnected: '+id);}
-        for(const id of ['brand_kit','color_grading','nl_edit']){goTo('upload');await triggerAgent(id);check(currentView==='editor','Editor tool did not open: '+id);}
-        SmartEditStudio.loadProject(structuredClone(p));await triggerAgent('noise_reduction');
+        const promptField=document.getElementById('gen-video-prompt'), priorPrompt=promptField.value;
+        promptField.value='';await triggerAgent('script');
+        check(currentView==='upload'&&promptField.offsetWidth>0,'Script agent did not open the prompt');
+        promptField.value='Explain solar energy';
+        for(const id of ['orchestrator','script','compositor','music_sound']){const before=hit.length;await clickCard(id);check(hit.length===before+1,'Workflow agent disconnected: '+id);}
+        promptField.value=priorPrompt;
+        const beforeSettings=hit.length;await clickCard('export_optimizer');
+        check(document.getElementById('export-modal').classList.contains('open')&&hit.length===beforeSettings,'Export settings started a render');
+        closeModal('export-modal');
+        for(const [id,field] of [['brand_kit','editor-brand'],['color_grading','editor-color'],['nl_edit','ed-nl-input']]){
+          goTo('upload');await clickCard(id);check(currentView==='editor'&&document.activeElement.id===field,'Editor tool did not focus: '+id);
+        }
+        SmartEditStudio.loadProject(structuredClone(p));await clickCard('noise_reduction');
         check(SmartEditStudio.collect().denoise===true,'Denoising not enabled');
         undoEdit();check(!SmartEditStudio.collect().denoise,'Denoising cannot be undone');
         renderAgentGrid('all');check(!document.getElementById('run-btn-lip_sync').disabled,'Presenter setup tool is inaccessible');
-        await triggerAgent('lip_sync');check(document.getElementById('gen-video-mode').value==='avatar'&&document.getElementById('gen-presenter-kind').value==='realistic','Lip-sync tool did not open presenter setup');
+        await clickCard('lip_sync');check(document.getElementById('gen-video-mode').value==='avatar'&&document.getElementById('gen-presenter-kind').value==='realistic','Lip-sync tool did not open presenter setup');
+        check(testedCards.size===28,'Incomplete card coverage');
           document.getElementById('gen-presenter-kind').value='illustrated';document.getElementById('gen-video-mode').value='hybrid';document.getElementById('gen-video-mode').dispatchEvent(new Event('change'));
         check(!document.getElementById('agent-grid').textContent.includes('Uptime:'),'Fabricated agent uptime remains');
       }finally{
@@ -466,7 +520,7 @@ app.whenReady().then(async () => {
       check(SmartEditStudio.collect().scenes[1].effects.x===.75,'Trim restarted effect motion');
       document.getElementById('se-video-progress-modal')?.remove();
       goTo('editor');
-      return {checks,activeView:currentView,scenes:AgentPipeline.state.scenes.length,originalEditor:true};
+      return {checks,agentCards:[...testedCards],activeView:currentView,scenes:AgentPipeline.state.scenes.length,originalEditor:true};
     })()`);
         await new Promise(r => setTimeout(r, 600));
         const visible = await win.webContents.executeJavaScript("({editor:getComputedStyle(document.getElementById('view-editor')).display,landing:getComputedStyle(document.getElementById('view-landing')).display})");

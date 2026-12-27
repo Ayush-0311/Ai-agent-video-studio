@@ -9,7 +9,8 @@ $end = $source.IndexOf('$setupLock =')
 function Install-Prerequisite { throw 'Unexpected installation during read-only check' }
 function Invoke-WebRequest { throw 'Unexpected FFmpeg download: existing installation was not discovered' }
 if ((Find-Python) -ne $pythonExe) { throw 'The working virtual environment was not reused' }
-Ensure-FFmpeg
+& $pythonExe (Join-Path $projectRoot 'scripts/prepare_media.py') --check-only
+if ($LASTEXITCODE -ne 0) { throw 'FFmpeg check failed' }
 $tokens = $null; $errors = $null
 [System.Management.Automation.Language.Parser]::ParseInput($source, [ref]$tokens, [ref]$errors) | Out-Null
 if ($errors.Count) { throw $errors[0].Message }

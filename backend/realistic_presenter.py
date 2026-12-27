@@ -63,11 +63,13 @@ def source_video(jid, project, cache, studio):
                   project.presenter_character == 'alex' else
                   'adult female educator, long dark hair tucked behind the shoulders')
     backdrop = 'muted teal' if project.presenter_theme == 'teal' else 'muted indigo'
+    wardrobe = project.production_notes.get('automatic_specialists',{}).get('wardrobe')
+    clothes = {'formal':'tailored dark blazer','casual':'plain cotton shirt'}.get(wardrobe,'simple smart casual clothing')
     prompt = ('Professional studio headshot of one fictional ' + appearance +
               ', centered frontal view, looking directly into the camera, entire head and shoulders visible, '
               'face fills the center of the frame, eyes open, relaxed closed mouth, '
               'friendly calm expression, natural facial proportions, even soft lighting on the lips, '
-              'simple smart casual clothing, plain ' + backdrop + ' background, '
+              + clothes + ', plain ' + backdrop + ' background, '
               'no text, no watermark, no collage, no other people, no hands near the face')
     style = 'photorealistic portrait photography, sharp unobstructed face, detailed natural skin'
     key = hashlib.sha256(json.dumps(['auto-portrait-v1', prompt, style, cfg.image_quality]).encode()).hexdigest()

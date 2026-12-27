@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path('/content/smartedit-omnivoice')
+ROOT = Path(os.getenv('SMARTEDIT_OMNI_ROOT','/content/smartedit-omnivoice'))
 VERSION = '0.2.1'
 MODEL = 'k2-fsa/OmniVoice'
 ANCHORS = {
@@ -125,7 +125,9 @@ def worker(request_path, output_path):
     except (OSError, ValueError, KeyError):
         local = snapshot_download(MODEL, max_workers=1)
         model_marker.write_text(json.dumps({'path':local}))
-    model = OmniVoice.from_pretrained(local, device_map='cuda:0', dtype=torch.float16,
+    cuda = torch.cuda.is_available()
+    model = OmniVoice.from_pretrained(local, device_map='cuda:0' if cuda else 'cpu',
+                                     dtype=torch.float16 if cuda else torch.float32,
                                      attn_implementation='sdpa', load_asr=False)
     # Reuse a self-generated reference instead of redesigning the narrator per scene.
     profiles = ROOT/('profiles-'+VERSION)

@@ -42,6 +42,7 @@ def _find_ffmpeg() -> str:
     """Return the first working ffmpeg executable path."""
     candidates = [
         os.getenv("SMARTEDIT_FFMPEG_PATH", ""),
+        str(Path(__file__).resolve().parent/"studio-data/media-bin/ffmpeg.exe"),
         str(Path(os.getenv("ProgramData", "C:/ProgramData")) / "chocolatey/lib/ffmpeg/tools/ffmpeg/bin/ffmpeg.exe"),
         "ffmpeg",  # system PATH
         str(Path.home() / "ffmpeg" / "ffmpeg-8.1.1-essentials_build" / "bin" / "ffmpeg.exe"),

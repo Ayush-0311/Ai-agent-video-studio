@@ -59,7 +59,7 @@ class ConnectionTests(unittest.TestCase):
         return result.json()
 
     def test_authenticated_ready_bridge(self):
-        result = self.health([response({'models':[{'name':'test-model'}]}), response({'image_ready':True,'voice_ready':True,'edit_planner_ready':True,'video_available':True,'video_tested':True})])
+        result = self.health([response({'models':[{'name':'test-model'}]}), response({'image_ready':True,'voice_ready':True,'voice_engine':'omnivoice','edit_planner_ready':True,'video_available':True,'video_tested':True})])
         self.assertTrue(all(result[key] for key in ('ollama','bridge_connected','image','voice','video_available','video_tested')))
         self.assertTrue(result['planner_ready'])
         self.assertEqual(result['errors'], [])

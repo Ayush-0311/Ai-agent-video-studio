@@ -8,6 +8,17 @@ notebook = json.loads(path.read_text(encoding='utf-8'))
 source_path = root/'SmartEdit_Colab.py'
 source = source_path.read_text(encoding='utf-8')
 import re
+import io,zipfile,base64
+bundle=io.BytesIO()
+files=[f for f in (root.parent/'backend').glob('*.py') if not f.name.startswith('test_') and f.name!='main.py']
+files += [root.parent/f for f in ('backend/rider-front.png','scripts/cartoon.mjs','scripts/cartoon.html',
+    'node_modules/three/build/three.module.js','node_modules/three/build/three.core.js','node_modules/three/LICENSE')]
+with zipfile.ZipFile(bundle,'w') as z:
+    for file in sorted(files):
+        z.writestr(zipfile.ZipInfo(file.relative_to(root.parent).as_posix()),file.read_bytes(),compress_type=zipfile.ZIP_DEFLATED)
+for name,value in [('STUDIO_ARCHIVE',base64.b64encode(bundle.getvalue()).decode()),
+                   ('CLOUD_SOURCE',(root/'cloud_runtime.py').read_text('utf8'))]:
+    source=re.sub('^'+name+' = .*$',lambda _:name+' = '+repr(value),source,flags=re.MULTILINE)
 ltx_support = (root/'ltx_support.py').read_text(encoding='utf-8-sig')
 source = re.sub(r'^LTX_SUPPORT_SOURCE = .*$', lambda _: 'LTX_SUPPORT_SOURCE = '+repr(ltx_support), source, flags=re.MULTILINE)
 support = (root/'musetalk_support.py').read_text(encoding='utf-8-sig')
@@ -61,6 +72,13 @@ Desktop speed presets are Fast draft (12 steps, 512x288, 49 frames), Balanced (3
 
 1080p export resizes generated clips; native 1080p detail, character continuity and reference-video quality are not guaranteed. Wan has no native soundtrack or lip-sync; the MuseTalk presenter mode adds lip-sync to automatically generated portraits (and legacy saved presenter clips). Narration is separate, and music can be uploaded in the editor. The editor's AI text box uses the selected Qwen planner for supported timeline edits, not arbitrary video-to-video object/background replacement.
 **Image story** uses SDXL or FLUX.2 for images with pan/zoom. Free Colab availability, disk space and session duration vary; no paid video API is used. Files and profiles have offline tests; live inference must pass on your Colab runtime.
+"""
+introduction="""# SmartEdit · One-link cloud studio
+Select a GPU runtime, add NGROK_AUTHTOKEN in Secrets with notebook access, and run the cell. Keep it running. Use the private ONE-PASTE link in SmartEdit. Connecting enables cloud processing for project media. Disable the cloud checkbox to keep desktop processing. The token grants access to your runtime, including uploaded media. Never share it.
+
+Cloud jobs include planning, transcription, editing, dubbing, animation and MP4 export. Generated clips and editable files download back to your PC. FFmpeg uses NVENC if available. Whisper and vision tools can run on the Colab CPU. The first cartoon installs Chromium. Custom GLB files require desktop mode. OmniVoice weights are for non-commercial use. Enable Drive caching only if you want downloaded model weights stored in your Google Drive.
+
+Use auto on T4. LTX requires 38 GiB VRAM, 48 GiB RAM and native BF16. Motion and MuseTalk depend on available resources. Run a short test before a long project. Session resets can erase temporary files. Retry within the same session to reuse cached assets. Export size does not increase native model detail.
 """
 for cell in notebook['cells']:
     if cell['cell_type'] == 'code':

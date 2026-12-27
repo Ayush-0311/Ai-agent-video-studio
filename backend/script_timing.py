@@ -111,9 +111,11 @@ def rewrite_explanation(project, seconds, chat):
         'Follow target_words for each scene using the measured voice rate, aiming within 10 percent. '
         'If measured_seconds exceeds target_speech_seconds you MUST shorten that narration, not copy it back. '
         'Never invent facts, statistics, diagnoses, treatment guarantees or unsupported claims. '
+        'Retain the opening hook and tone. If speaker_turns is supplied, preserve alternating dialogue without speaker labels. '
         'Use English visual prompts describing concrete supporting imagery without letters or labels. ' + visuals,
         json.dumps({'topic':project.prompt,'language':project.language,'target_seconds':project.duration,
                     'measured_seconds':sum(seconds),
+                    'speaker_turns':project.production_notes.get('automatic_specialists',{}).get('speakers',{}),
                     'generation_mode':project.generation_mode,'style':project.style,
                     'selected_settings':video_brief.selected_settings(project),
                     'video_brief':project.production_notes.get('video_brief',{}),

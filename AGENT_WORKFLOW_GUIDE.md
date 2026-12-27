@@ -1,5 +1,7 @@
 # SmartEdit production agents
 
+**Auto shots update** — [Automatic roles and individual actions](AGENT_CHECK.md) describes when the nine specialist roles apply edits, alternate voices and create downloadable files. Manual review cards remain available. The descriptions of review-only results below concern those individual buttons.
+
 Agents coordinate model/tool calls; Ollama runs the language model they use. Role prompts and validators are not model training. No fine-tuning or new model weights were created by this update.
 
 Both **Plan scenes** and **Generate video** now execute the production writing/direction workflow in `backend/studio.py` and `backend/production_agents.py`. Legacy browser prompts are not the authority for this pipeline.

@@ -105,7 +105,7 @@ function handleFileChosen(file) {
 }
 
 /**
- * showFileReadyUI — replaces drop zone content with file name + two action buttons.
+ * showFileReadyUI — replaces drop zone content with file details and a replacement picker.
  */
 function showFileReadyUI(file) {
   const idle      = document.getElementById('dz-idle');
@@ -123,38 +123,25 @@ function showFileReadyUI(file) {
   }
 
   const sizeMB = (file.size / 1024 / 1024).toFixed(1);
-  const escapeLabel = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  readyDiv.style.display = 'block';
-  readyDiv.innerHTML = `
-    <div style="font-size:42px;margin-bottom:12px">🎬</div>
-    <div style="font-weight:700;font-size:16px;margin-bottom:6px;color:#fff;word-break:break-all">${escapeLabel(file.name)}</div>
-    <div style="font-size:12px;color:var(--t4);margin-bottom:22px">${sizeMB} MB · ${escapeLabel(file.type || 'video')}</div>
-    <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
-      <button
-        id="btn-open-editor"
-        onclick="openInEditorDirectly(event)"
-        style="padding:12px 26px;background:linear-gradient(135deg,#8B5CF6,#06B6D4);color:#fff;border:none;border-radius:12px;font-size:14px;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:8px;transition:transform .15s,box-shadow .15s;box-shadow:0 4px 20px rgba(139,92,246,.4)"
-        onmouseover="this.style.transform='translateY(-2px)';this.style.boxShadow='0 8px 28px rgba(139,92,246,.6)'"
-        onmouseout="this.style.transform='';this.style.boxShadow='0 4px 20px rgba(139,92,246,.4)'">
-        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-        Open in Editor
-      </button>
-      <button
-        onclick="startProcessingFlow()"
-        style="padding:12px 26px;background:rgba(255,255,255,.06);color:var(--t2);border:1px solid var(--bdr2);border-radius:12px;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s"
-        onmouseover="this.style.background='rgba(255,255,255,.12)'"
-        onmouseout="this.style.background='rgba(255,255,255,.06)'">
-        Import with selected options
-      </button>
-      <button
-        onclick="resetFileSelection()"
-        style="padding:12px 18px;background:transparent;color:var(--t4);border:1px solid var(--bdr);border-radius:12px;font-size:13px;cursor:pointer;transition:color .15s"
-        onmouseover="this.style.color='#fff'"
-        onmouseout="this.style.color='var(--t4)'">
-        ✕ Change File
-      </button>
-    </div>
-  `;
+  readyDiv.style.display = "block";
+  const name = document.createElement("h3");
+  name.textContent = file.name;
+  const size = document.createElement("p");
+  size.textContent = sizeMB + " MiB · Ready to edit";
+  const change = document.createElement("button");
+  change.type = "button";
+  change.className = "btn btn-secondary";
+  change.textContent = "Change video";
+  change.onclick = event => {
+    event.stopPropagation();
+    document.getElementById("file-input").click();
+  };
+  readyDiv.replaceChildren(name, size, change);
+  const zone = document.getElementById("drop-zone");
+  zone.removeAttribute("role");
+  zone.removeAttribute("tabindex");
+  zone.removeAttribute("aria-label");
+  document.getElementById("upload-action-label").parentElement.disabled = false;
 }
 
 /**
@@ -208,6 +195,11 @@ function openInEditorDirectly(e) {
  * resetFileSelection — clears the current file and shows the idle drop zone.
  */
 function resetFileSelection() {
+  const zone = document.getElementById("drop-zone");
+  zone.tabIndex=0;
+  zone.setAttribute("role","button");
+  zone.setAttribute("aria-label","Choose a video file");
+  document.getElementById("upload-action-label").parentElement.disabled = true;
   if (window.SmartEditBackend.localObjectURL) {
     URL.revokeObjectURL(window.SmartEditBackend.localObjectURL);
     window.SmartEditBackend.localObjectURL = null;
@@ -358,6 +350,5 @@ document.addEventListener('DOMContentLoaded', () => {
       dzEl.addEventListener(ev, e => { e.preventDefault(); dzEl.classList.add('drag-over'); })
     );
     dzEl.addEventListener('dragleave', () => dzEl.classList.remove('drag-over'));
-    dzEl.addEventListener('drop', dzDrop);
   }
 });

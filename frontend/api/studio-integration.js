@@ -122,6 +122,26 @@
         const headers = [...text.matchAll(/^\s*(?:\*\*)?\[?\s*((?:\d{1,2}:)?\d{1,3}(?:\.\d+)?)\s*(?:sec(?:onds?)?|s)?\s*(?:[-–—]|to)\s*((?:\d{1,2}:)?\d{1,3}(?:\.\d+)?)\s*(?:sec(?:onds?)?|s)?\s*\]?\s*(?:\*\*)?\s*:\s*(?:\*\*)?/gim)];
         return headers.length ? {duration:clock(headers.at(-1)[2])} : null;
     }
+    const localMode = mode => ['3d','code'].includes(mode);
+    function routeMode(prompt, mode, seconds) {
+        if (mode !== 'auto') return mode;
+        if (timedScriptInfo(prompt) || seconds > 60 && /full motion|ai motion/i.test(prompt)) return 'images';
+        const motion = seconds <= 60 ? 'motion' : 'images';
+        if (/full motion|ai motion|photoreal|live.action|realistic|cinematic footage/i.test(prompt)) return motion;
+        if (/\b(fight|fighting|battle|duel|karate|sparring|ladai|ladayi)\b|लड़ाई|युद्ध/i.test(prompt)) return '3d';
+        if (/code animation|motion graphics|kinetic text|bar chart|infographic|बार चार्ट|ग्राफ़/i.test(prompt)) return 'code';
+        if (/\.glb\b|3d cartoon|3d character|cartoon character|3d animation|3डी|कार्टून/i.test(prompt)) return '3d';
+        if (/explain|documentary|tutorial|समझा|समझाओ/i.test(prompt)) return 'images';
+        if (/\b(cartoon|khargosh|lomdi|billi|bhalu|jadugar|rabbit|bunny|fox|dragon|princess)\b|खरगोश|लोमड़ी|बिल्ली|जादूगर/i.test(prompt)) return '3d';
+        if (/3d/i.test(prompt) && !/robot|rover|planet|सौर/i.test(prompt)) return '3d';
+        if (/robot|rover|\bbot\b|रोबोट/i.test(prompt)) {
+            return /crystal|forest|जंगल|क्रिस्टल/i.test(prompt) || /^(?:3d )?(?:blue |orange )?(?:robot|रोबोट)$/i.test(prompt.trim()) ? '3d' : motion;
+        }
+        if (/saturn|ringed planet|शनि/i.test(prompt)) return '3d';
+        if (connectionHealth?.compute_mode==='local' && !connectionHealth.video_available && connectionHealth.image) return 'images';
+        if (/3[dD]|animation|action|chase|flying|dancing|एनिमेशन/i.test(prompt)) return motion;
+        return seconds <= 60 ? 'hybrid' : 'images';
+    }
     function fresh() {
         const presenter = $('gen-video-mode')?.value === 'avatar' ? '' : {realistic: ', realistic human presenter', cartoon: ', expressive 3D animated character'}[$('gen-avatar-style')?.value] || '';
         const result = { id: uid(), title: 'New video', prompt: $('gen-video-prompt')?.value || '',
@@ -138,11 +158,18 @@
             scene_mode: $('edit-ai-scene-type')?.value || 'auto',
             style: ($('gen-video-style')?.value || 'cinematic photography, natural lighting') + presenter,
             resolution: '1080p', captions: $('gen-captions')?.checked ?? true, brand: $('studio-brand')?.value || '',
+            academic_sources: !!$('gen-academic')?.checked,
             research: $('gen-research')?.checked ?? true,
             auto_music: $('gen-auto-music')?.value || 'off',
             character_reference: $('gen-character-reference')?.checked ?? false,
             music_id: '', music_volume: .12, denoise: !!$('studio-denoise')?.checked,
             color: $('studio-color')?.value || 'natural', scenes: [] };
+        result.generation_mode = routeMode(result.prompt, result.generation_mode, result.duration);
+        if (localMode(result.generation_mode)) {
+            result.scene_mode = 'auto';
+            result.research = false;
+            result.character_reference = false;
+        }
         const timed=timedScriptInfo(result.prompt);
         if (timed && ['auto','ready'].includes(result.scene_mode)) {
             result.scene_mode='ready'; result.narration_timing='exact';
@@ -157,6 +184,7 @@
     }
     $('gen-video-prompt')?.addEventListener('input',()=>{
         const p=fresh();
+        if ($('gen-video-mode').value === 'auto') updateMode();
         if(p.scene_mode!=='ready')return;
         $('gen-video-duration').max=['motion','hybrid'].includes(p.generation_mode)?'60':'180';
         $('gen-video-duration').value=String(p.duration);
@@ -164,7 +192,7 @@
         $('gen-narration-timing').value='exact';
         $('gen-video-lang').value=p.language;
         $('gen-video-ratio').value=p.aspect_ratio;
-        if($('gen-video-mode').value!==p.generation_mode){
+        if($('gen-video-mode').value!=='auto' && $('gen-video-mode').value!==p.generation_mode){
             $('gen-video-mode').value=p.generation_mode;
             $('gen-video-mode').dispatchEvent(new Event('change'));
         }
@@ -172,12 +200,13 @@
         if(!referenceChosen)$('gen-character-reference').checked=p.character_reference;
         $('scene-type-help').textContent='Timed script detected. Timestamps, voiceover and screen text will be preserved.';
     });
-    $('gen-video-mode')?.addEventListener('change', () => {
-        const mode = $('gen-video-mode').value, motion = ['motion','hybrid'].includes(mode), avatar = mode === 'avatar';
+    function updateMode() {
+        const auto = $('gen-video-mode').value === 'auto';
+        const mode = auto ? fresh().generation_mode : $('gen-video-mode').value, motion = ['motion','hybrid'].includes(mode), avatar = mode === 'avatar';
         $('gen-presenter-options').hidden = !avatar;
-        $('gen-motion-preset').closest('.generation-speed').hidden = avatar;
+        $('gen-motion-preset').closest('.generation-speed').hidden = avatar || localMode(mode);
         $('gen-avatar-style').disabled = avatar;
-        $('gen-avatar-style').closest('label').hidden = avatar;
+        $('gen-avatar-style').closest('label').hidden = avatar || localMode(mode);
         $('avatar-lipsync-row').hidden = avatar || $('gen-avatar-style').value === 'none';
         if (avatar) $('gen-narration').checked = true;
         updatePresenterUI();
@@ -188,20 +217,37 @@
         $('gen-preview-btn').title = avatar ? 'Creates a 720p draft MP4 with slides, your selected presenter and narration/subtitles.' : 'Creates a 720p draft MP4 from images with pan/zoom and your selected narration/subtitles. No AI motion is generated.';
         $('gen-motion-preset').disabled = !motion;
         const duration = $('gen-video-duration');
-        duration.max = motion ? '60' : '180';
+        duration.max = motion && !auto ? '60' : '180';
         duration.value = Math.min(Number(duration.value), Number(duration.max));
         $('gen-dur-val').textContent = duration.value + 's';
         const t4SlowWan = /T4/i.test(connectionHealth?.gpu || '') && connectionHealth?.video_profile?.engine === 'wan2.1';
         $('gen-mode-help').textContent = avatar ? 'Topic → full explanation → narrated slides and presenter. Exact target fits the auto-written script to your selected duration.' : mode === 'hybrid' ? (t4SlowWan ? 'One motion opening, then animated images and narration. On the connected T4, one balanced 5-second motion shot measured about 46 minutes; Fast draft is shorter.' : 'One motion opening, then animated images and narration. Draft video preview tests the storyboard without motion generation.') : motion
             ? (t4SlowWan ? 'Every scene generates new motion. The connected T4 uses FP32 Wan; one balanced 5-second shot measured about 46 minutes, so a multi-shot video can take hours. Use Fast draft or Hybrid for a shorter job.' : 'Every scene generates new motion. Fast draft is a low-detail composition test and may show visible artifacts. Balanced and High detail take longer. 1080p export cannot restore missing source detail.')
             : 'Animated images with pan/zoom and narration; no generated character motion. This is the fastest creation mode.';
-    });
+        if (localMode(mode)) {
+            const hint = mode === '3d' ? 'Try “Flame guardian vs horned warrior in a karate fight”. Enable Add narration for spoken dialogue. For your own model use @Name.glb from the characters folder. Put dialogue in double quotes.' : 'Use short lines of text. Two or more positive values create bars.';
+            $('gen-mode-help').textContent = hint + ' Turn narration off for silent local rendering.';
+            $('gen-draft-description').textContent = '720p draft · Local animation';
+            $('gen-preview-btn').title = 'Render a local animated preview.';
+        }
+        $('gen-academic').parentElement.hidden=!$('gen-research').checked;
+        $('gen-research').onchange=()=>{ $('gen-academic').parentElement.hidden=!$('gen-research').checked; };
+        for (const id of ['gen-research','gen-academic','gen-character-reference','gen-video-style','edit-ai-scene-type']) {
+            if ($(id)) $(id).disabled = localMode(mode);
+        }
+        if (auto) {
+            const label = {code:'Code animation','3d':'3D animation',motion:'Full AI motion',hybrid:'Hybrid',images:'Image story'}[mode];
+            $('gen-mode-help').textContent = 'Auto → ' + label + '. ' + $('gen-mode-help').textContent;
+        }
+    }
+    $('gen-video-mode')?.addEventListener('change',updateMode);
+    $('gen-video-duration')?.addEventListener('input',()=>{if ($('gen-video-mode').value==='auto') updateMode();});
     function updateVoiceStatus() {
         const status = $('gen-voice-status');
-        if (status) status.textContent = $('gen-narration').checked ? 'Add narration' : 'Voice off · silent generation';
+        if (status) status.textContent = $('gen-narration').checked ? 'Add narration' : 'Voice off · no spoken dialogue';
     }
     $('gen-narration')?.addEventListener('change', updateVoiceStatus);
-    updateVoiceStatus();
+    updateMode();
     $('edit-ai-scene-type')?.addEventListener('change', () => {
         $('scene-type-help').textContent = {
             auto: 'Plans a topic, or detects a timestamped ready script automatically.',
@@ -233,9 +279,11 @@
         scene.renderedAsset = result.scene_assets?.[index];
         if (scene.renderedAsset) scene.renderedAsset.content_key = previewKey(scene, project);
     } }); DURATION = result.duration; const url = base + result.video_url; window.lastVideoDownloadUrl = url; Object.assign(SmartEditBackend, { lastVideoDownloadUrl: url, currentJobId: job.id, currentJob: job }); loadRealVideo(url); updateViews('export'); window.SmartEditSafety?.markSaved(); if (!showCompletion) return; AgentPipeline._updateVideoProgress(100, 'MP4 verified. ' + (result.audio_status || 'Video and audio streams checked') + '. Download is ready.', false, url + '?download=1'); const links = $('se-vp-download'); if (links) {
-        for (const [name, key] of [['Subtitles', 'subtitles_url'], ['Production report', 'metadata_url']]) {
+        for (const [name, key] of [['Subtitles', 'subtitles_url'], ['Production report', 'metadata_url'],['Thumbnail JPG','thumbnail'],['Title, description & tags','publishing'],['Highlight MP4','highlight']]) {
+            const path=result[key]||result.extras?.[key];
+            if(!path)continue;
             const a = node('a', name, 'btn btn-secondary btn-sm');
-            a.href = base + result[key];
+            a.href = base + path;
             a.target = '_blank';
             a.rel = 'noopener';
             a.style.margin = '12px 6px 0';
@@ -297,6 +345,7 @@
     } }
     async function requirePlannerReady() {
         const health = await api('/health');
+        if (health.compute_mode==='local' && !health.ollama) throw new Error('Start Ollama and select a local planner.');
         const connectionError = Object.values(health.services || {}).find(s => ['auth_required', 'tunnel_offline', 'network_error', 'timeout', 'invalid_response', 'http_error'].includes(s.status));
         if (connectionError) throw new Error(connectionError.message);
         if (!health.ollama) throw new Error('The planning model is not connected. Use Connect & Test before generating.');
@@ -304,7 +353,7 @@
         return health;
     }
     async function planOnly(p = fresh()) { if (!p.prompt.trim())
-        throw new Error('Write a video idea or script first.'); await requirePlannerReady(); const job = await watch(await api('/plan', 'POST', p)); loadProject(job.result);
+        throw new Error('Write a video idea or script first.'); if (!localMode(p.generation_mode)) await requirePlannerReady(); const job = await watch(await api('/plan', 'POST', p)); loadProject(job.result);
         plannedKey = briefKey(p); plannedProjectId = project.id; return job.result; }
     window.triggerFullVideoGeneration = protect(() => task(async () => {
         const desired = fresh();
@@ -313,20 +362,28 @@
         await requirePresenter();
         if ($('gen-lipsync')?.checked) throw new Error('Lip-sync is not integrated. Turn it off to continue.');
         if (!desired.prompt.trim()) throw new Error('Write a video idea or script first.');
-        const health = await api('/health');
-        const connectionError = Object.values(health.services || {}).find(s => ['auth_required', 'tunnel_offline', 'network_error', 'timeout', 'invalid_response', 'http_error'].includes(s.status));
-        if (connectionError) throw new Error(connectionError.message);
-        const motion = ['motion','hybrid'].includes(desired.generation_mode);
-        if (motion && !health.video_available)
-            throw new Error('Run the updated SmartEdit Colab notebook on a T4 GPU and reconnect. This bridge does not support AI motion yet.');
-        if (!health.ollama) throw new Error('The planning model is not connected. Use Connect & Test before generating.');
-        if (health.planner_ready === false) throw new Error(health.planner_error || 'Colab planner inference is not ready. Use Connect & Test to check or recover it.');
-        if (!health.ffmpeg) throw new Error('Video encoder is unavailable. Relaunch SmartEdit to check the backend setup.');
-        if (desired.generation_mode !== 'motion' && !health.image)
-            throw new Error('The image model is not ready. Finish Colab setup and reconnect with Connect & Test.');
-        if (desired.narration && !health.voice) throw new Error('The voice service is not ready. Connect & Test before generating narration.');
-        if (motion && !health.motion_presets?.includes(desired.motion_preset))
-            throw new Error('Update the Colab notebook once to use speed presets. You can use Draft video preview or Image story with the current connection.');
+        if (!localMode(desired.generation_mode)) {
+            const health = await api('/health');
+            if (health.compute_mode==='local') {
+                if(!health.ollama) throw new Error('Start Ollama and select an installed planner under This PC.');
+                if(['motion','hybrid'].includes(desired.generation_mode) && !health.video_available) throw new Error('Local motion needs the Wan models in ComfyUI. Try 3D cartoon or Image story.');
+                if(desired.generation_mode!=='motion' && !health.image) throw new Error('Load an SD checkpoint in local ComfyUI for AI images.');
+                if(desired.narration && !health.voice) throw new Error('Install OmniVoice in Local GPU setup.');
+            }
+            const connectionError = Object.values(health.services || {}).find(s => ['auth_required', 'tunnel_offline', 'network_error', 'timeout', 'invalid_response', 'http_error'].includes(s.status));
+            if (connectionError) throw new Error(connectionError.message);
+            const motion = ['motion','hybrid'].includes(desired.generation_mode);
+            if (motion && !health.video_available)
+                throw new Error('Run the updated SmartEdit Colab notebook on a T4 GPU and reconnect. This bridge does not support AI motion yet.');
+            if (!health.ollama) throw new Error('The planning model is not connected. Use Connect & Test before generating.');
+            if (health.planner_ready === false) throw new Error(health.planner_error || 'Colab planner inference is not ready. Use Connect & Test to check or recover it.');
+            if (!health.ffmpeg) throw new Error('Video encoder is unavailable. Relaunch SmartEdit to check the backend setup.');
+            if (desired.generation_mode !== 'motion' && !health.image)
+                throw new Error('The image model is not ready. Finish Colab setup and reconnect with Connect & Test.');
+            if (desired.narration && !health.voice) throw new Error('The voice service is not ready. Connect & Test before generating narration.');
+            if (motion && !health.motion_presets?.includes(desired.motion_preset))
+                throw new Error('Update the Colab notebook once to use speed presets. You can use Draft video preview or Image story with the current connection.');
+        }
         const reuse = briefKey(desired) === plannedKey && project?.id === plannedProjectId && project?.scenes?.length;
         const payload = reuse ? {...collect(), duration_mode:'target', narration_timing:desired.narration_timing, duration:desired.duration, motion_preset:desired.motion_preset, presenter_layout:desired.presenter_layout,
             presenter_character:desired.presenter_character, presenter_theme:desired.presenter_theme,
@@ -355,13 +412,17 @@
     }
     window.previewGeneration = protect(() => task(async () => {
         await requirePresenter();
-        const health = await api('/health');
-        if (!health.ollama || health.planner_ready === false || !health.image || !health.ffmpeg) throw new Error(health.planner_error || health.errors?.[0] || 'Connect the planner and image bridge to make a draft video preview.');
-        if ($('gen-narration')?.checked && !health.voice) throw new Error('Connect the voice service before creating a narrated preview.');
+        if (!localMode(fresh().generation_mode)) {
+            const health = await api('/health');
+            if (health.compute_mode==='local' && (!health.ollama || !health.image)) throw new Error('Start Ollama and ComfyUI with an SD checkpoint for image drafts.');
+            if (!health.ollama || health.planner_ready === false || !health.image || !health.ffmpeg) throw new Error(health.planner_error || health.errors?.[0] || 'Connect the planner and image bridge to make a draft video preview.');
+            if ($('gen-narration')?.checked && !health.voice) throw new Error('Connect the voice service before creating a narrated preview.');
+        }
         if (!await prepareStoryboard()) return;
         const draft = structuredClone(collect());
+        draft.draft_preview = true;
         const avatar = draft.generation_mode === 'avatar';
-        draft.id = uid(); draft.duration_mode = 'target'; draft.title += avatar ? ' — Avatar draft video preview' : ' — Draft video preview'; draft.generation_mode = avatar ? 'avatar' : 'images'; draft.resolution = '720p';
+        draft.id = uid(); draft.duration_mode = 'target'; draft.title += avatar ? ' — Avatar draft video preview' : ' — Draft video preview'; if (!avatar && !localMode(draft.generation_mode)) draft.generation_mode = 'images'; draft.resolution = '720p';
         const job = await watch(await api('/render','POST',draft));
         // Keep any measured-duration script repair for the final render and its voice cache.
         for (const revised of job.result.project?.scenes || []) {
@@ -394,9 +455,14 @@
     function updateDubOptions() {
         const enabled = $('upload-translate').checked;
         $('upload-target-wrap').hidden = $('upload-dub-help').hidden = !enabled;
-        $('upload-action-label').textContent = enabled ? 'Translate & dub video' : 'Import video';
+        $('upload-action-label').textContent = enabled ? 'Translate & dub video' : 'Open in manual editor';
         const source = $('upload-language').selectedOptions[0].textContent;
-        const target = $('upload-target-language').selectedOptions[0].textContent;
+        const languages = $('upload-target-language');
+        for (const option of languages.options) option.disabled = option.value === $('upload-language').value;
+        if (languages.selectedOptions[0].disabled) {
+            languages.value = $('upload-language').value === 'hi' ? 'en' : 'hi';
+        }
+        const target = languages.selectedOptions[0].textContent;
         const outputLanguage = enabled ? target : source;
         $('upload-caption-label').textContent = '3. Add ' + outputLanguage + ' captions';
         $('upload-caption-help').textContent = enabled ? 'Captions use the translated script.' : 'Captions follow the original speech language.';
@@ -414,7 +480,7 @@
         const file = SmartEditBackend.selectedFile; if (!file)
         throw new Error('Select your video first.'); if (window.SmartEditSafety && !await window.SmartEditSafety.confirmReplacement()) return; const media = await upload(file); if (media.kind !== 'video')
         throw new Error('Select a video file.'); const p = fresh(); p.language = $('upload-language')?.value || p.language; p.generation_mode = 'images'; p.duration_mode = 'content'; p.narration = false; p.captions = false; p.title = media.name; p.scenes = [{ id: uid(), asset_id: media.id, media_kind: 'video', start: 0, end: media.duration, text: '', visual_prompt: '', speed: 1, mute: false }]; loadProject(p, 'import'); await window.SmartEditSafety.save(); loadRealVideo(base + '/api/studio/assets/' + media.id); if (dub) {
-        const job = await watch(await api('/dub', 'POST', {project:p, scene_id:p.scenes[0].id, target_language:target, captions:!!transcribe}));
+        const job = await watch(await api('/dub', 'POST', {project:p, scene_id:p.scenes[0].id, target_language:target, captions:!!transcribe, preserve_background:$('dub-background').checked, auto_lipsync:$('dub-lips').checked}));
         finish(job); return;
     } if (transcribe) {
         const job = await watch(await api('/transcribe', 'POST', { project: p, scene_id: p.scenes[0].id, remove_silence: false }));
@@ -521,7 +587,7 @@
     window.triggerAgent = protect(async (id, button) => {
         if (running || activeJob) throw new Error('Wait for the current job before running another agent.');
         if (['caption', 'scene_detection', 'jump_cut'].includes(id))
-        return task(async () => { const p = collect(); const selected = getSelectedScene(); const scene = p.scenes.find(s => s.id === selected?.studio_id) || p.scenes.find(s => s.media_kind === 'video'); if (!scene)
+        return task(async () => { const p = collect(); const selected = getSelectedScene(); const scene = selected ? p.scenes.find(s => s.id === selected.studio_id) : p.scenes.find(s => s.media_kind === 'video'); if (!scene?.asset_id || scene.media_kind!=='video')
             throw new Error('Upload and select source footage with audio first.'); const job = await watch(await api('/transcribe', 'POST', { project: p, scene_id: scene.id, remove_silence: id === 'jump_cut' })); loadProject(job.result); AgentPipeline._updateVideoProgress(100, 'Speech scenes ready. Export applies the edits.'); }); if (id === 'image_generator')
         return task(async () => { const p = collect(); const selected = getSelectedScene(); const scene = p.scenes.find(s => s.id === selected?.studio_id) || p.scenes[0]; if (!scene)
             throw new Error('Create a storyboard first.'); const job = await watch(await api('/visual', 'POST', { project: p, scene_id: scene.id })); loadProject(job.result); const generated = job.result.scenes.find(s => s.id === scene.id); const image = node('img'); image.src = base + '/api/studio/assets/' + generated.asset_id; image.style.cssText = 'max-width:100%;max-height:350px;object-fit:contain'; $('se-vp-steps')?.append(image); AgentPipeline._updateVideoProgress(100, 'SDXL image created and attached to this scene.'); }); if (id === 'noise_reduction') {
@@ -533,28 +599,42 @@
         return;
     } if (id === 'brand_kit' || id === 'color_grading') {
         goTo('editor');
-        toast('Use Video settings in the right panel to apply watermark or color, then Export.');
+        const field = $(id==='brand_kit'?'editor-brand':'editor-color');
+        if (!field) throw new Error('Open a project before changing video settings.');
+        field.scrollIntoView({block:'center'});field.focus({preventScroll:true});
+        toast('Choose your setting, then click Apply video settings.');
         return;
     } if (id === 'music_sound') {
         window.addAudioTrack();
         return;
-    } if (['export_optimizer', 'compositor'].includes(id))
-        return window.startExport(); if (id === 'orchestrator')
+    } if (id === 'export_optimizer') {
+        if (!collect().scenes.length) throw new Error('Open a video or storyboard first.');
+        return window.openModal('export-modal');
+    }
+    if (id === 'compositor') return window.startExport();
+    if (['orchestrator','script'].includes(id) && !$('gen-video-prompt').value.trim()) {
+        openCreationPath('ai');
+        toast('Enter a topic or script, then choose Plan scenes or Generate video.');
+        return;
+    }
+    if (id === 'orchestrator')
         return window.triggerFullVideoGeneration(); if (id === 'script')
         return window.generateScriptWithAI(); if (id === 'lip_sync') {
-        goTo('upload');
+        openCreationPath('ai');
         $('gen-video-mode').value = 'avatar';
         $('gen-presenter-kind').value = 'realistic';
         $('gen-video-mode').dispatchEvent(new Event('change'));
         $('gen-presenter-options').scrollIntoView({block:'center'});
         toast('Enter your topic, choose a presenter, and check Colab setup. Your avatar is created automatically.');
         return;
-    } if (id === 'nl_edit') { goTo('editor'); $('ed-nl-input').focus(); toast('Type your edit request below the video, then Apply edits.'); return; }
+    } if (id === 'nl_edit') { goTo('editor'); $('assistant-drawer').open=true; $('ed-nl-input').focus(); return; }
     if (id === 'voice') return task(async () => {
         const p = collect(), selected = getSelectedScene();
-        const text = (p.scenes.find(s => s.id === selected?.studio_id) || p.scenes[0])?.text;
+        const scene = p.scenes.find(s => s.id === selected?.studio_id) || p.scenes[0];
+        const text = scene?.text;
         if (!text?.trim()) throw new Error('Add scene narration first.');
-        const result = await api('/voice-preview','POST',{text:text.slice(0,500),language:p.language});
+        const result = await api('/voice-preview','POST',{text:text.slice(0,500),language:p.language,script_voice_gender:p.script_voice_gender||'default',
+            alternate_speaker:p.production_notes?.automatic_specialists?.speakers?.[scene.id]===1});
         safeResult('Voice sample — first 500 characters; export synthesizes enabled narration', {language:p.language});
         const audio = node('audio'); audio.controls = true; audio.src = base + result.url;
         document.querySelector('.modal-overlay:last-child .modal-box')?.append(audio);
@@ -581,7 +661,7 @@
     function settingsInput(group, label, id, password = false) { const row = node('div', undefined, 'setting-row'); row.style.flexWrap = 'wrap'; const caption = node('label', label, 'setting-label'); caption.htmlFor = id; const input = node('input'); input.id = id; input.type = password ? 'password' : 'text'; input.style.cssText = 'width:100%;padding:11px;border:1px solid var(--bdr);background:var(--bg3);color:var(--t1);border-radius:8px'; row.append(caption, input); group.append(row); return input; }
     function installSettings() { const groups = document.querySelectorAll('#view-settings .setting-group'); if (groups.length < 3)
         return; groups[1].replaceChildren(node('div', '🧠 Colab / Ollama connection', 'setting-group-header')); settingsInput(groups[1], 'Ollama URL', 'studio-ollama'); settingsInput(groups[1], 'Installed model (default: qwen3.5:9b)', 'studio-model'); settingsInput(groups[1], 'Bridge access token', 'studio-token', true); groups[2].replaceChildren(node('div', '🖼 SDXL image generation', 'setting-group-header')); settingsInput(groups[2], 'Image bridge URL (same URL from the new Colab setup)', 'studio-image'); const help = node('p', 'Run colab/SmartEdit_Colab.py in a Colab GPU notebook. Paste its URL and access token here. Images use SDXL; scripts use Ollama.', 'setting-desc'); help.style.padding = '14px'; groups[2].append(help); const test = node('button', 'Save & check connections', 'btn btn-primary'); test.onclick = protect(saveAndCheck); groups[2].append(test); groups[0].replaceChildren(node('div', '🎙 Speech recognition', 'setting-group-header'), node('p', 'Whisper base (multilingual). The first transcription downloads its model. Language follows your project selection. Speaker diarization is not enabled.', 'setting-desc')); groups[0].style.padding = '20px'; for (let i = 3; i < groups.length; i++) {
-        groups[i].replaceChildren(node('div', '🎬 Rendering', 'setting-group-header'), node('p', 'Real MP4/H.264 export, 30 fps, 720p or 1080p. Set aspect ratio and subtitles in the Export dialog. Noise, color and watermark options below are applied to the actual video.', 'setting-desc'));
+        groups[i].replaceChildren(node('div', '🎬 Rendering', 'setting-group-header'), node('p', 'Real MP4/H.264 export, 30 fps, 720p, 1080p or 2160p (4K). Set aspect ratio and subtitles in the Export dialog. Noise, color and watermark options below are applied to the actual video.', 'setting-desc'));
         groups[i].style.padding = '20px';
     } const finish = groups[3] || groups[2]; settingsInput(finish, 'Watermark text (optional)', 'studio-brand'); const select = node('select'); select.id = 'studio-color'; select.className = 'btn btn-secondary'; for (const value of ['natural', 'warm', 'vibrant', 'noir']) {
         const option = node('option', value);
@@ -604,7 +684,7 @@
             if (!info || typeof info.token !== 'string' || !info.token || /[^\x21-\x7e]/.test(info.token) || info.token.length > 512 || typeof info.model !== 'string' || !info.model.trim())
                 throw new Error('Invalid SmartEdit connection data. Copy a fresh link from Colab.');
         }
-        return {url: url.origin, token: info.token, model: info.model};
+        return {url: url.origin, token: info.token, model: info.model, cloud:info.cloud_jobs===1};
     }
     function connectionValues() {
         const parsed = decodeConnection($('studio-ollama').value);
@@ -619,22 +699,132 @@
             token = link.token; model = link.model; image = link.url;
         }
         if (token.length > 512 || /[^\x21-\x7e]/.test(token)) throw new Error('Use only the bridge token, or paste the complete ONE-PASTE link.');
-        return {ollama_url: parsed.url, model, image_url: image, bridge_token: token,
+        return {cloud_jobs:parsed.token?parsed.cloud:$('cloud-jobs').checked,compute_mode: settingsCache?.compute_mode || "colab", ollama_url: parsed.url, model, image_url: image, bridge_token: token,
             voice_gender: $('studio-voice-gender').value, speech_rate: Number($('studio-speech-rate').value),
             voice_engine: $('studio-voice-engine').value, voice_profile: $('studio-voice-profile').value,
             voice_delivery: $('studio-voice-delivery').value, voice_normalize: $('studio-voice-normalize').value === 'true',
             image_quality: $('studio-image-quality').value};
     }
+    function devicePanel(mode) {
+        const local = mode === 'local';
+        $('compute-device').value = local ? 'local' : 'colab';
+        $('local-controls').hidden = !local;
+        $('colab-controls').style.display = local ? 'none' : 'flex';
+        $('cloud-jobs').parentElement.style.display=local?'none':'block';
+        $('colab-link-help').hidden = local;
+        if (local) {
+            $('colab-model-badge').style.display = 'none';
+            $('colab-connect-msg').style.display = 'none';
+            $('local-summary').textContent = 'Checking hardware and local workers…';
+        }
+    }
+    let setupToken='', trackingSetup=false;
+    const sizeLabel=n=> n===0?'0 GiB':n<107374182?'Under 0.1 GiB':(n/1073741824).toFixed(1)+' GiB';
+    function setupMessage(message) {
+        $('setup-progress').hidden=!message;
+        $('setup-progress').textContent=message;
+    }
+    async function reviewSetup(automatic=false) {
+        if(trackingSetup || $('setup-review').open)return;
+        $('local-setup').disabled=true;
+        setupMessage('Checking GPU, memory and storage…');
+        try{
+            const p=await api('/local-setup/plan');
+            if($('compute-device').value!=='local' || !p.items)return;
+            setupMessage('');
+            if(automatic && !p.download){
+                setupMessage('Installed files detected. Choose Auto setup to start or repair local services.');
+                return;
+            }
+            setupToken=p.token;
+            $('setup-hardware').textContent=p.gpu+' · '+(p.vram_mb/1024).toFixed(1)+' GB VRAM · '+p.ram+' GB RAM';
+            const row=(label,value)=>{
+                const el=node('div');el.append(node('span',label),node('strong',value));return el;
+            };
+            $('setup-space').replaceChildren(row('Estimated download',sizeLabel(p.download)),row('Estimated new disk use',sizeLabel(p.disk)),
+                row('Free space needed during setup',sizeLabel(p.required)),row('Available on this drive',sizeLabel(p.free)));
+            $('setup-items').replaceChildren(...p.items.map(i=>row(i.label,i.ready?'Already installed':sizeLabel(i.download))));
+            $('setup-notes').textContent=[...p.notes,...(!p.allowed&&!p.port_conflict?[p.free<p.required?'Not enough space. Free up storage and scan again.':'Windows x64 required.']:[]),
+                p.download?'Install downloads the listed components and runs local services. Keep SmartEdit open.':'Start the installed services without downloading new models.'].join('\n');
+            $('setup-folder').textContent=p.folder;
+            $('setup-confirm').disabled=!p.allowed;
+            $('setup-confirm').textContent=p.download?'Install & start':'Start services';
+            $('setup-review').showModal();
+            $('setup-cancel').focus();
+        }catch(e){setupMessage(e.message);}
+        finally{$('local-setup').disabled=false;}
+    }
+    async function followSetup(state) {
+        if(trackingSetup)return;
+        trackingSetup=true;
+        const fields=['compute-device','local-model','local-setup','local-refresh'];
+        fields.forEach(id=>$(id).disabled=true);
+        try{
+            while(state.status==='running'){
+                setupMessage(state.message);
+                await new Promise(resolve=>setTimeout(resolve,1500));
+                state=await api('/local-setup/status');
+            }
+            setupMessage(state.message);
+            await readSettings();
+            await window.checkColabStatus();
+        }catch(e){setupMessage(e.message);}
+        finally{trackingSetup=false;fields.forEach(id=>$(id).disabled=false);}
+    }
+    $('local-setup').onclick=()=>reviewSetup();
+    $('setup-cancel').onclick=()=>{$('setup-review').close();setupToken='';};
+    $('setup-confirm').onclick=async()=>{
+        const token=setupToken;
+        if(!token)return;
+        setupToken='';
+        $('setup-review').close();
+        try{await followSetup(await api('/local-setup/install','POST',{token}));}
+        catch(e){setupMessage(e.message);}
+    };
+    async function switchDevice() {
+        const selector=$('compute-device');
+        const previous=settingsCache?.compute_mode || 'colab';
+        const mode=selector.value;
+        if (checkingConnection || running) {
+            selector.value=previous;
+            return toast('Finish the current task before switching devices.','error');
+        }
+        selector.disabled=$('local-model').disabled=$('local-refresh').disabled=true;
+        ++connectionRevision;
+        try {
+            const model=mode==='local' && previous==='local' ? $('local-model').value : '';
+            settingsCache=await api('/compute','PUT',{mode,model});
+            connectionHealth=null;
+            devicePanel(mode);
+            $('colab-url-input').value='';
+            await readSettings();
+            if(mode==='local' && previous!=='local'){
+                const status=await api('/local-setup/status');
+                if(status.status==='running')await followSetup(status);
+                await reviewSetup(true);
+            }
+            await window.checkColabStatus();
+            updateMode();
+        } catch(e) {
+            devicePanel(settingsCache?.compute_mode || previous);
+            toast(e.message,'error');
+        } finally { if(!trackingSetup) selector.disabled=$('local-model').disabled=$('local-refresh').disabled=false; }
+    }
+    $('compute-device').addEventListener('change',switchDevice);
+    $('local-model').addEventListener('change',switchDevice);
+    $('local-refresh').addEventListener('click',()=>window.checkColabStatus());
     async function readSettings() {
         const pendingLink = $('colab-url-input')?.value;
         settingsCache = await api('/settings');
+        $('cloud-jobs').checked=!!settingsCache.cloud_jobs;
+        devicePanel(settingsCache.compute_mode);
         $('studio-ollama').value = settingsCache.ollama_url;
         $('studio-model').value = settingsCache.model;
         $('studio-image').value = settingsCache.image_url;
         $('studio-token').value = settingsCache.bridge_token;
         $('studio-voice-gender').value = settingsCache.voice_gender || 'male';
         $('studio-speech-rate').value = settingsCache.speech_rate ?? -5;
-        $('studio-voice-engine').value = settingsCache.voice_engine || 'bridge';
+        $('studio-voice-engine').value = 'bridge';
         $('studio-voice-profile').value = settingsCache.voice_profile || 'auto';
         $('studio-voice-delivery').value = settingsCache.voice_delivery || 'natural';
         $('studio-voice-normalize').value = String(settingsCache.voice_normalize ?? true);
@@ -644,6 +834,7 @@
     }
     async function saveConnections() {
         const value = connectionValues();
+        if(value.compute_mode==='local'){value.ollama_url='http://127.0.0.1:11434';value.image_url='';value.bridge_token='';}
         await api('/settings', 'PUT', value);
         settingsCache = value;
         $('studio-ollama').value = value.ollama_url;
@@ -655,9 +846,27 @@
     let connectionRevision = 0, checkingConnection = false;
     function showConnectionHealth(health, model) {
         connectionHealth = health;
+        if (health.compute_mode==='local') {
+            devicePanel('local');
+            AgentPipeline.state.ollamaOnline=Boolean(health.ollama);
+            updateMode();
+            const select=$('local-model');
+            select.replaceChildren(...[...new Set([model,...health.models])].filter(Boolean).map(name=>new Option(name,name)));
+            select.value=model;
+            const gpu=health.vram_mb ? health.gpu+' · '+(health.vram_mb/1024).toFixed(1)+' GB VRAM' : 'No NVIDIA GPU detected';
+            const voices=health.voice?'OmniVoice · '+health.local_voices.join(', '):'OmniVoice not installed';
+            $('local-summary').textContent=[gpu+'   ·   Export '+(!health.ffmpeg?'FFmpeg missing':health.nvenc?'NVIDIA NVENC':'CPU'),
+                'Planner '+(health.ollama?model:'unavailable')+'   ·   Voice '+voices,
+                'ComfyUI '+(health.device||'unavailable')+'   ·   Images '+(health.image_model||'unavailable')+'   ·   Motion '+(health.motion_model||'unavailable'),
+                ...health.errors].join('\n');
+            $('colab-status-text').textContent='LOCAL';
+            $('colab-status-text').style.color=$('colab-status-dot').style.background=health.ffmpeg?'#38bdf8':'#f59e0b';
+            $('colab-status-dot').title='This PC';
+            return;
+        }
         health.ollama ? setColabOnline(model, health.models) : setColabOffline();
         const auth = Object.values(health.services || {}).some(s => s.status === 'auth_required');
-        const ready = health.ollama && health.planner_ready !== false && health.image && health.voice && health.ffmpeg;
+        const ready = (!settingsCache?.cloud_jobs || health.cloud_jobs) && health.ollama && health.planner_ready !== false && health.image && health.voice && health.ffmpeg;
         if (auth || (health.ollama && !ready)) {
             $('colab-status-text').textContent = auth ? 'TOKEN REQUIRED' : 'PARTLY READY';
             $('colab-status-text').style.color = '#F59E0B';
@@ -665,7 +874,8 @@
             $('colab-status-dot').title = auth ? 'Server reached; access token rejected' : 'Some services need attention';
         }
         const authError = Object.values(health.services || {}).find(s => s.status === 'auth_required')?.message;
-        showColabMsg(ready ? (health.voice_provider === 'direct_neural' ? 'Connected: planning and images ready. Direct neural voice available; use Hear voice sample.' + (health.video_tested ? ' Motion encoded; review visual quality.' : '') : health.video_tested ? 'Connected: planning, images and voice ready. Motion encoded in this session; review visual quality.' : health.video_available ? 'Connected: AI motion available; motion inference has not been tested yet.' : 'Connected: image stories and voice ready. Motion is unavailable on this bridge.') : authError || (health.planner_ready === false && health.planner_error) || health.errors?.[0] || 'A service is not ready. Open the connection report.', ready ? 'green' : 'orange');
+        if(health.cloud_jobs){showColabMsg('Cloud processing connected · project media uploads to Colab. '+(ready?'Planning, images and OmniVoice ready.':health.errors?.[0]||'Check AI services.'),ready?'green':'orange');return;}
+        showColabMsg(ready ? (health.video_tested ? 'Connected: planning, images and OmniVoice ready. Motion encoded in this session; review visual quality.' : health.video_available ? 'Connected: AI motion available; motion inference has not been tested yet.' : 'Connected: image stories and OmniVoice ready. Motion is unavailable on this bridge.') : authError || (health.planner_ready === false && health.planner_error) || health.errors?.[0] || 'A service is not ready. Open the connection report.', ready ? 'green' : 'orange');
     }
     async function saveAndCheck(applyPreferences = true) {
         if (checkingConnection) return;
@@ -687,7 +897,7 @@
         safeResult('Connection check', {language_model: health.planner_ready === false ? (health.planner_error || 'Inference unavailable') : health.ollama ? 'Ready' : 'Unavailable',
             motion: health.video_tested ? 'Video encoded in this Colab session; visual quality requires review' : health.video_available ? 'Available; inference not yet tested' : !health.bridge_connected ? 'Not checked — connect the bridge first' : 'Unavailable on this Colab bridge',
             images: health.image ? 'Startup test passed' : 'Unavailable',
-            voice: health.voice ? (health.voice_provider === 'direct_neural' ? 'Direct neural runtime available; Hear voice sample tests the online service' : 'Startup test passed') : 'Unavailable',
+            voice: health.voice ? 'OmniVoice ready' : 'Unavailable',
             ffmpeg: health.ffmpeg, installed_models: health.models, services: health.services, errors: health.errors});
         return health;
         } catch (error) {
@@ -695,6 +905,15 @@
         } finally { checkingConnection = false; button.disabled = false; }
     }
     window.saveSettings = protect(saveAndCheck);
+    $('cloud-jobs').onchange=protect(async()=>{
+        if(!settingsCache) return;
+        try{
+            const value={...settingsCache,cloud_jobs:$('cloud-jobs').checked};
+            await api('/settings','PUT',value);
+            settingsCache=value;
+            toast(value.cloud_jobs?'Cloud processing enabled. Project media will upload to Colab.':'Desktop processing enabled.');
+        }catch(e){$('cloud-jobs').checked=!!settingsCache.cloud_jobs;throw e;}
+    });
     window.connectColab = protect(async () => {
         if (checkingConnection) return;
         const parsed = decodeConnection($('colab-url-input').value);
@@ -702,6 +921,7 @@
         $('studio-ollama').value = parsed.url;
         $('studio-image').value = parsed.url;
         if (parsed.token) $('studio-token').value = parsed.token;
+        if(parsed.token) $('cloud-jobs').checked=parsed.cloud;
         if (parsed.model) $('studio-model').value = parsed.model;
         if (!$('studio-token').value) {
             goTo('settings');
@@ -737,7 +957,7 @@
             const value = $(id); if (!value) return;
             value.textContent = studioCounts(projects, jobs)[i];
             value.parentElement.querySelector('.stat-label').textContent = labels[i];
-            value.parentElement.querySelector('.stat-sub').textContent = 'Local saved records';
+            value.parentElement.querySelector('.stat-sub').textContent = ['Projects','Exports','In progress','Failed'][i];
         });
     }
     window.initAnalytics = async () => {
@@ -789,38 +1009,78 @@
         if (matching) finish({...matching,result:{...matching.result,project:structuredClone(p)}}, false);
         else loadProject(structuredClone(p));
     }
-    async function refreshProjects() { const [projects, jobs, storage] = await Promise.all([api('/projects'), api('/jobs'), api('/storage-health').catch(() => ({warnings:[]}))]); dashboardCounts(projects, jobs); const host = document.querySelector('#view-dashboard .scroll-area') || $('view-dashboard'); let section = $('studio-saved-projects'); if (!section) {
-        section = node('details');
-        section.open = true;
-        section.id = 'studio-saved-projects';
-        section.style.cssText = 'padding:16px;margin:16px;border:1px solid var(--bdr);border-radius:12px';
-        host.append(section);
-    } section.replaceChildren(node('summary', 'Saved projects & completed videos (' + projects.length + ')'));
-        if (storage.warnings?.length) { const warning = node('p', storage.warnings.length + ' saved record(s) could not be read. Original files are retained in backend/studio-data. Other projects remain available.', 'editor-help'); warning.setAttribute('role','status'); section.prepend(warning); } for (const p of projects) {
-        const row = node('div', undefined, 'setting-row');
-        const open = node('button', p.title, 'btn btn-secondary btn-sm');
-        open.onclick = () => openSavedProject(p, jobs);
-        row.append(open);
-        const job = jobs.find(j => j.project_id === p.id && ['render','generate'].includes(j.kind) && j.status === 'completed' && j.result?.video_url);
-        if (job) {
-            const current = job.result?.project && renderSignature(job.result.project) === renderSignature(p);
-            const link = node('a', current ? 'Download MP4' : 'Download previous export', 'btn btn-primary btn-sm');
-            if (!current) row.append(node('span', 'Saved changes need a new export.', 'editor-help'));
-            link.href = base + job.result.video_url + '?download=1';
-            link.target = '_blank';
-            link.rel = 'noopener';
-            row.append(link);
+    function filterLibrary(){
+        const query=$('project-search').value.trim().toLocaleLowerCase();
+        const type=$('project-filter').value;
+        const rows=[...document.querySelectorAll('#studio-saved-projects .project-row[data-status]')];
+        let count=0;
+        for(const row of rows){
+            row.hidden=!(row.querySelector('button').textContent.toLocaleLowerCase().includes(query) &&
+                (type==='all'||type===row.dataset.status));
+            if(!row.hidden)count++;
         }
-        section.append(row);
-    } }
+        $('project-feedback').textContent=count?'':rows.length?'No matching projects. Try another title or filter.':'No saved projects yet. Create a video or import footage above.';
+    }
+    $('project-search').addEventListener('input',filterLibrary);
+    $('project-filter').addEventListener('change',filterLibrary);
+    let projectRevision=0;
+    async function refreshProjects() {
+        const revision=++projectRevision;
+        const [projects,jobs,storage]=await Promise.all([api('/projects'),api('/jobs'),api('/storage-health').catch(()=>({warnings:[]}))]);
+        if(revision!==projectRevision)return;
+        dashboardCounts(projects,jobs);
+        let section=$('studio-saved-projects');
+        if(!section){
+            section=node('section');
+            section.id='studio-saved-projects';
+            $('project-feedback').before(section);
+        }
+        section.replaceChildren();
+        if(storage.warnings?.length){
+            const warning=node('details',undefined,'record-warning');
+            warning.append(node('summary',storage.warnings.length+' saved records could not be read'),
+                node('p','Original files remain in backend/studio-data. Other projects are available.'));
+            section.append(warning);
+        }
+        const header=node('div',undefined,'project-row project-head');
+        header.append(...['Project','Format','Status','Export'].map(v=>node('span',v)));
+        if(projects.length)section.append(header);
+        for(const p of projects){
+            const row=node('div',undefined,'project-row');
+            const open=node('button',p.title||'Untitled project','project-name');
+            open.title='Open '+open.textContent;
+            open.onclick=()=>openSavedProject(p,jobs);
+            const exports=jobs.filter(j=>j.project_id===p.id && ['render','generate'].includes(j.kind) && j.status==='completed' && j.result?.video_url);
+            const job=exports.find(j=>j.result.project && renderSignature(j.result.project)===renderSignature(p))||exports[0];
+            const current=job?.result?.project && renderSignature(job.result.project)===renderSignature(p);
+            row.dataset.status=current?'ready':job?'changed':'draft';
+            const format=[p.aspect_ratio,p.language?.toUpperCase()].filter(Boolean).join('  ·  ');
+            const badge=node('span',current?'Exported':job?'Edited since export':'Draft','project-status');
+            row.append(open,node('span',format||'—','project-format'),badge);
+            if(job){
+                const link=node('a',current?'Download MP4':'Download previous export','export-link');
+                link.href=base+job.result.video_url+'?download=1';
+                link.title=current?'Download MP4':'Download previous export. Recent edits require a new export.';
+                link.target='_blank';link.rel='noopener';
+                row.append(link);
+            }else{
+                const edit=node('button','Open editor','export-link');
+                edit.onclick=open.onclick;
+                row.append(edit);
+            }
+            section.append(row);
+        }
+        filterLibrary();
+    }
     // Small actions added to the existing editor; the original layout stays intact.
     const toolbar = $('view-editor')?.querySelector('.topbar') || $('view-editor')?.querySelector('.editor-toolbar');
     if (toolbar) {
         const save = node('button', 'Save project', 'btn btn-secondary btn-sm');
+        save.id='editor-save';
         save.onclick = protect(() => window.SmartEditSafety.save());
         toolbar.append(save);
     }
-    window.refreshStudioProjects = () => refreshProjects().catch(() => { });
+    window.refreshStudioProjects = () => refreshProjects().catch(() => { $('project-feedback').textContent='Projects unavailable. Check the desktop backend and refresh.'; });
     window.updateDashboardStats = window.refreshStudioProjects;
     installSettings();
     const voiceGroup = document.querySelector('#view-settings .setting-group');
@@ -831,19 +1091,17 @@
         for (const [value, text] of options) { const option = node('option', text); option.value = value; select.append(option); }
         row.append(caption, select); voiceGroup.append(row);
     }
-    choice('Voice engine', 'studio-voice-engine', [['bridge','OmniVoice / Colab'],['neural','Legacy Edge / Internet']]);
+    choice('Voice engine', 'studio-voice-engine', [['bridge','OmniVoice']]);
     choice('Narrator voice', 'studio-voice-profile', [['auto','Auto · Match narration language'],['hi-madhur','Madhur · Hindi · Male'],['hi-swara','Swara · Hindi · Female'],['en-prabhat','Prabhat · Indian English · Male'],['en-neerja','Neerja · Indian English · Female'],['en-christopher','Christopher · US English · Male'],['en-jenny','Jenny · US English · Female']]);
     choice('Auto voice gender', 'studio-voice-gender', [['male','Male'],['female','Female']]);
     choice('Delivery', 'studio-voice-delivery', [['natural','Natural · Original pitch'],['calm','Calm · Slightly slower'],['energetic','Energetic · Slightly brighter']]);
     choice('Voice loudness', 'studio-voice-normalize', [['true','Balanced loudness · On'],['false','Original audio level']]);
-    const voiceHelp=node('p','Neural narration creates the voice and speech timings. MuseTalk uses that same audio to animate talking presenters; it does not create voices. Delivery adjusts pace and pitch. A voice for another language uses Auto. Internet is required.','editor-help');voiceGroup.append(voiceHelp);
-    $('studio-voice-engine').addEventListener('change', () => {
-        const bridgeVoice = $('studio-voice-engine').value === 'bridge';
-        for (const id of ['studio-voice-profile','studio-voice-delivery','studio-voice-normalize']) $(id).disabled = bridgeVoice;
-        voiceHelp.textContent = bridgeVoice
-            ? 'OmniVoice runs on your connected Colab GPU. Choose male/female and pace below. Named Edge voices do not apply. Captions use estimated timing. Model weights are for non-commercial use. MuseTalk animates the resulting audio.'
-            : 'Legacy Edge voice uses Internet on this PC and supplies word timings. Named voices, delivery and loudness controls apply to this engine.';
-    });
+    const voiceHelp=node('p','OmniVoice uses the selected language, gender and pace. Local setup or connected Colab required. Model license CC-BY-NC.','setting-hint');
+    voiceGroup.append(voiceHelp);
+    for (const id of ['studio-voice-profile','studio-voice-delivery','studio-voice-normalize']) {
+        $(id).disabled=true;
+        $(id).parentElement.style.display='none';
+    }
     const rate = settingsInput(voiceGroup, 'Voice pace (-20% to +20%; default -5%)', 'studio-speech-rate');
     rate.type = 'number'; rate.min = '-20'; rate.max = '20'; rate.value = '-5';
     choice('Image detail', 'studio-image-quality', [['high','High · SDXL ~1 MP · 40 steps'],['balanced','Balanced · 28 steps']]);
@@ -876,8 +1134,14 @@
         } finally { previewVoice.disabled = false; saveVoice.disabled = false; }
     });
     voiceGroup.append(previewVoice);
-    readSettings().catch(() => { });
-    refreshProjects().catch(() => { });
+    readSettings().then(async()=>{
+        if(settingsCache?.compute_mode!=='local')return;
+        const state=await api('/local-setup/status');
+        if(state.status==='running')return followSetup(state);
+        if(state.status==='failed')setupMessage(state.message);
+        await window.checkColabStatus();
+    }).catch(() => { });
+    window.refreshStudioProjects();
     const resumed = localStorage.getItem('smartedit.original.activeJob');
     if (resumed)
         protect(() => task(async () => { const job = await watch({ id: resumed }); const projects = await api('/projects'); const p = projects.find(p => p.id === job.project_id); if (p)
@@ -891,6 +1155,7 @@
     const editToolbar = $('video-edit-toolbar');
     if (editToolbar) {
         const edit = node('button', 'Edit scene', 'btn btn-secondary btn-sm');
+        edit.id='editor-edit-scene';
         edit.onclick = protect(async () => {
             const scene = getSelectedScene();
             if (!scene) throw new Error('Select a timeline clip first.');
@@ -909,7 +1174,7 @@
                 delete scene.renderedAsset;
             }
             updateViews();
-            toast('Scene updated. Export renders the revised narration and visuals.');
+            toast(scene.media_kind==='video'?'Caption updated. Source audio is unchanged.':'Scene updated. Export renders the revised narration and visuals.');
         });
         editToolbar.append(edit);
     }

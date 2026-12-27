@@ -193,7 +193,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     draw(ellipse(160,215,158,205), panel, 2)
     draw(ellipse(160,216,130,165), '33304D' if project.presenter_theme=='indigo' else '214B48', 2)
     # A friendly illustrated presenter with jacket, collar and lapel mic.
-    draw('m 45 398 b 43 286 79 274 130 267 l 190 267 b 244 278 278 309 275 398 l 45 398', '5B4BB7' if project.presenter_theme=='indigo' else '23796F', 3)
+    wardrobe = project.production_notes.get('automatic_specialists',{}).get('wardrobe')
+    jacket = {'formal':'26334A','casual':'357CA0'}.get(wardrobe,'5B4BB7' if project.presenter_theme=='indigo' else '23796F')
+    draw('m 45 398 b 43 286 79 274 130 267 l 190 267 b 244 278 278 309 275 398 l 45 398', jacket, 3)
     draw('m 133 246 l 187 246 188 291 b 172 312 148 312 132 291 l 133 246', 'E5A47E', 4)
     draw('m 131 281 l 160 310 189 281 199 398 120 398', 'EAF0F8', 4)
     draw('m 122 277 l 151 314 134 337 118 311 102 295', accent, 5)

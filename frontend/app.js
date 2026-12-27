@@ -166,7 +166,7 @@ function buildTranscript() {
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
         <span class="tr-time">${fmt(item.s)} – ${fmt(item.e)}</span>
         <div style="display:flex;gap:4px;align-items:center">
-          <span class="tag ${item.vis ? 'tag-c' : 'tag-p'}" style="font-size:8px">${escapeSceneHTML(item.layout ? item.layout.toUpperCase() : 'SPEECH')}</span>
+          <span class="tag ${item.vis ? 'tag-c' : 'tag-p'}" style="font-size:9px">${escapeSceneHTML(item.media_kind==='video' ? 'VIDEO' : item.layout ? item.layout.toUpperCase() : 'SPEECH')}</span>
           <span style="font-size:9px;color:var(--t4)">${typeof item.conf === 'number' ? Math.round(item.conf) + '%' : '—'}</span>
         </div>
       </div>
@@ -323,7 +323,11 @@ function updateEditorToolbar() {
   const toolbar = document.getElementById('video-edit-toolbar');
   if (toolbar) toolbar.style.display = scenes.length > 0 ? 'flex' : 'none';
   const muteBtn = document.getElementById('tool-mute');
-  if (muteBtn) { muteBtn.style.color = (sel && sel.muted) ? '#f87171' : ''; muteBtn.title = (sel && sel.muted) ? 'Unmute clip' : 'Mute clip'; }
+  if (muteBtn) {
+    muteBtn.style.color = sel?.muted ? '#ffabab' : '';
+    muteBtn.title = sel?.muted ? 'Unmute clip' : 'Mute clip';
+    muteBtn.lastChild.textContent = sel?.muted ? ' Unmute' : ' Mute';
+  }
 }
 
 /* ─── SPLIT AT PLAYHEAD ──────────────────────────────────── */
@@ -950,10 +954,14 @@ async function triggerFullVideoGeneration() {
 
 function openCreationPath(kind) {
   goTo('upload');
+  const page = document.querySelector('#view-upload .generation-page');
+  page.dataset.path = kind;
+  page.querySelectorAll('.creation-paths button').forEach((button,i) =>
+    button.setAttribute('aria-pressed', String(i === (kind === 'import' ? 0 : 1))));
+  page.scrollTop = 0;
   requestAnimationFrame(() => {
     const target = document.getElementById(kind === 'import' ? 'drop-zone' : 'gen-video-prompt');
-    target?.scrollIntoView({block:'center',behavior:'smooth'});
-    if (kind === 'ai') target?.focus({preventScroll:true});
+    target?.focus({preventScroll:true});
   });
 }
 

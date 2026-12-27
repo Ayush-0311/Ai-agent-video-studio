@@ -8,6 +8,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet"/>
 <link rel="stylesheet" href="frontend/styles/main.css"/>
 <link rel="stylesheet" href="frontend/styles/generation.css"/>
+<link rel="stylesheet" href="frontend/styles/workspace.css"/>
+<link rel="stylesheet" href="frontend/styles/studio-theme.css"/>
 </head>
 <body>
 
@@ -42,7 +44,7 @@
       </div>
       <div class="setting-row">
         <div><div class="setting-label">Resolution</div></div>
-        <div class="pill-group" id="real-export-resolution"><div class="pill-opt" onclick="pickPill(this)">720p</div><div class="pill-opt active" onclick="pickPill(this)">1080p</div></div>
+        <div class="pill-group" id="real-export-resolution"><div class="pill-opt" onclick="pickPill(this)">720p</div><div class="pill-opt active" onclick="pickPill(this)">1080p</div><div class="pill-opt" title="4K UHD" onclick="pickPill(this)">2160p</div></div>
       </div>
       <div class="setting-row">
         <div><div class="setting-label">Format</div></div>
@@ -100,10 +102,10 @@
         <p style="font-size:19px;color:var(--t2);max-width:680px;margin:0 auto 32px;line-height:1.7">Edit your footage on this PC, or connect AI to turn an idea into a video. Review the result, save your project, then export an MP4.</p>
         <div class="flex gap-16 justify-center" style="flex-wrap:wrap;margin-bottom:28px">
           <button class="btn btn-primary" style="padding:15px 32px" onclick="openCreationPath('import')">Edit my video · Local</button>
-          <button class="btn btn-secondary" style="padding:15px 32px" onclick="openCreationPath('ai')">Create with AI · Colab required</button>
+          <button class="btn btn-secondary" style="padding:15px 32px" onclick="openCreationPath('ai')">Create from prompt</button>
         </div>
         <button type="button" class="guide-link" onclick="openCreationGuide()">First time? Compare video types &amp; see the full flow →</button>
-        <p class="editor-help">H.264 MP4 · 720p / 1080p · 30 fps<br/>AI generation time depends on your connection, selected mode and GPU.</p>
+        <p class="editor-help">H.264 MP4 · 720p / 1080p / 2160p · 30 fps<br/>AI generation time depends on your connection, selected mode and GPU.</p>
       </div>
     </section>
     <section id="creation-guide" aria-labelledby="creation-guide-title" class="creation-guide">
@@ -153,7 +155,7 @@
         </dl></details>
         <details><summary>What is the difference between Save, Export and Download?</summary><dl>
           <dt>Save project</dt><dd>Saves the editable timeline on this PC. Creating an MP4 is a separate step. Check the Saved/Unsaved indicator, and use Open projects to return to saved work.</dd>
-          <dt>Export</dt><dd>Renders your current edits into a new H.264 MP4 at 720p or 1080p, 30 fps. Wait for the export to finish.</dd>
+          <dt>Export</dt><dd>Renders your current edits into a new H.264 MP4 at 720p, 1080p or 2160p (4K), 30 fps. Wait for the export to finish.</dd>
           <dt>Download MP4</dt><dd>Copies a completed video to your chosen folder. “Download previous export” means the file is an older version. Export again to include your latest edits.</dd>
         </dl></details>
       </div>
@@ -167,7 +169,7 @@
         <div class="feature-card"><h3 class="h4">Create from an idea</h3><p class="editor-help">Plan a storyboard, review a draft, then generate images, moving shots or a presenter video with connected AI services.</p></div>
         <div class="feature-card"><h3 class="h4">Transcribe speech</h3><p class="editor-help">Optional Whisper transcription turns speech into editable captions. The first use may download a model. Speaker identification is not included.</p></div>
         <div class="feature-card"><h3 class="h4">Ask for an edit</h3><p class="editor-help">Use supported English or Hinglish edit requests. Review the applied changes and undo them if needed. Flexible wording uses your AI connection.</p></div>
-        <div class="feature-card"><h3 class="h4">Preview and export</h3><p class="editor-help">Preview your timeline, then export 720p or 1080p H.264 video at 30 fps. Export resolution does not add missing detail to generated footage.</p></div>
+        <div class="feature-card"><h3 class="h4">Preview and export</h3><p class="editor-help">Preview your timeline, then export 720p, 1080p or 2160p (4K) H.264 video at 30 fps. Export resolution does not add missing detail to generated footage.</p></div>
         <div class="feature-card"><h3 class="h4">Keep your projects</h3><p class="editor-help">Save editable projects to this PC. Completed exports remain available separately; changed projects need a new export.</p></div>
       </div>
     </section>
@@ -183,7 +185,7 @@
       <h2 class="h2 text-center" style="margin-bottom:24px">What needs a connection?</h2>
       <div class="feature-grid" style="max-width:1100px;margin:auto">
         <div class="feature-card"><h3>Local editing</h3><p class="editor-help">After setup, editing uploaded footage and exporting MP4 do not need Colab. First-time speech transcription may download its model.</p></div>
-        <div class="feature-card"><h3>AI generation</h3><p class="editor-help">Keep Colab running and paste its current one-paste connection link. Images, motion and realistic presenters need their services ready. Direct neural narration needs Internet.</p></div>
+        <div class="feature-card"><h3>AI generation</h3><p class="editor-help">Keep Colab running and paste its current one-paste connection link. Images, motion and realistic presenters need their services ready. OmniVoice requires Local GPU setup or a connected Colab session.</p></div>
       </div>
     </section>
     <section id="pricing" style="padding:48px 32px;text-align:center">
@@ -224,40 +226,49 @@
       <div class="sidebar-bottom">
         <div class="card" style="padding:12px;margin-bottom:10px">
           <div class="section-label" style="margin-bottom:7px">Rendering</div>
-          <div style="font-size:11px;color:var(--t3)">Local MP4 export · Connect Colab in Settings for AI generation.</div>
+          <div style="font-size:11px;color:var(--t3)">MP4 export on this PC. Choose local AI or Colab when creating a video.</div>
         </div>
         <div class="nav-item" onclick="goTo('landing')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>Back to Landing</div>
       </div>
     </div>
     <div class="scroll-area flex-1" style="background:#070707;padding:40px">
-      <div class="flex justify-between items-center" style="margin-bottom:36px">
-        <div><h2 style="font-size:26px;font-weight:800;letter-spacing:-.5px;margin-bottom:4px">Your video workspace</h2><p style="font-size:13px;color:var(--t2)">Create, edit and export. Your saved projects appear below.</p></div>
-        <button class="btn btn-primary" onclick="goTo('upload')"><svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M12 5v14M5 12l7-7 7 7"/></svg>New Video Project</button>
+      <header class="dash-head"><div><div class="eyebrow">STUDIO OVERVIEW</div><h2>Video workspace</h2></div>
+        <button class="btn btn-secondary" onclick="goTo('editor')">Open editor <span aria-hidden="true">↗</span></button></header>
+      <div class="start-grid">
+        <button class="launch-card prompt-card" onclick="openCreationPath('ai')">
+          <span class="launch-copy"><strong>Create from prompt</strong><span>Turn an idea or script into a video.</span><b>Start creating　→</b></span>
+          <svg viewBox="0 0 230 160" fill="none" aria-hidden="true">
+           <g transform="rotate(-12 110 85)"><rect x="44" y="24" width="133" height="91" rx="14" stroke="#68dcc0" stroke-width="1.5"/><rect x="55" y="35" width="133" height="91" rx="14" fill="#226260" stroke="#81e7d1"/>
+           <rect x="66" y="46" width="133" height="91" rx="14" fill="#9ff5d9"/><path d="M118 72Q118 66 124 69L156 88Q161 91 156 94L124 113Q118 116 118 110Z" fill="#134347"/></g>
+           <path fill="#ffe2a0" d="M182 7Q185 32 206 34Q185 36 182 60Q180 36 157 34Q180 32 182 7M43 86Q44 102 59 104Q44 105 43 121Q41 106 27 104Q41 102 43 86"/>
+          </svg>
+        </button>
+        <button class="launch-card edit-card" onclick="openCreationPath('import')">
+          <span class="launch-copy"><strong>Edit a video</strong><span>Trim footage, add captions or dub audio.</span><b>Import video　→</b></span>
+          <svg viewBox="0 0 230 160" fill="none" aria-hidden="true">
+           <g transform="rotate(9 130 85)"><rect x="39" y="33" width="164" height="106" rx="12" fill="#283f6a" stroke="#86b3fe" stroke-width="1.5"/>
+           <path d="M53 52H188" stroke="#a4c8ff" stroke-dasharray="2 6" stroke-width="7"/>
+           <rect x="52" y="65" width="59" height="25" rx="5" fill="#ffbb94"/><rect x="116" y="65" width="74" height="25" rx="5" fill="#92bdff"/>
+           <rect x="52" y="96" width="138" height="28" rx="5" fill="#5176bc"/><path stroke="#d5e6ff" stroke-width="3" d="M62 106v8m6-12v16m6-13v10m6-13v16m6-10v4m6-7v10m6-13v16m6-10v4m6-7v10m6-11v12m6-14v16m6-10v4m6-6v8m6-12v16m6-14v12m6-9v6m6-11v16m6-13v10m6-9v8m6-11v14"/>
+           <path d="M126 20v125" stroke="white" stroke-width="3"/><path d="M118 18h16v10l-8 8-8-8Z" fill="white"/></g>
+          </svg>
+        </button>
       </div>
       <!-- Stats -->
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:36px">
+      <div class="workspace-metrics">
         <div class="stat-card"><div class="stat-label">Total Videos</div><div class="stat-kpi" id="dash-total-videos">0</div><div class="stat-sub" style="color:var(--t4)">No videos yet</div></div>
         <div class="stat-card"><div class="stat-label">Avg. Process Time</div><div class="stat-kpi" style="color:var(--cyan)" id="dash-proc-time">0s</div><div class="stat-sub" style="color:var(--t4)">-</div></div>
         <div class="stat-card"><div class="stat-label">Images Retrieved</div><div class="stat-kpi" style="color:var(--purple)" id="dash-images">0</div><div class="stat-sub">-</div></div>
         <div class="stat-card"><div class="stat-label">AI Confidence</div><div class="stat-kpi" style="color:var(--yellow)" id="dash-confidence">0%</div><div class="stat-sub">-</div></div>
       </div>
-      <!-- Projects -->
-      <!-- ═══════════════════════════════════════════════════
-           RECENT PROJECTS
-      ════════════════════════════════════════════════════ -->
-      <div class="flex justify-between items-center" style="margin-bottom:18px">
-        <div class="h4">Recent Projects</div>
-        <button class="btn btn-secondary btn-sm" onclick="refreshStudioProjects()">Refresh projects</button>
+      <div class="library-tools">
+        <h3>Projects</h3>
+        <input type="search" id="project-search" placeholder="Search projects" aria-label="Search projects"/>
+        <select id="project-filter" aria-label="Filter projects"><option value="all">All projects</option><option value="ready">Exported</option><option value="draft">Drafts</option><option value="changed">Edited since export</option></select>
+        <button class="btn btn-secondary" onclick="refreshStudioProjects()" aria-label="Refresh projects" title="Refresh projects">↻ Refresh</button>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:18px" id="projects-grid">
-        <div class="proj-card" onclick="goTo('upload')" style="border-style:dashed">
-          <div style="min-height:200px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--t4);padding:28px">
-            <svg width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            <div style="font-weight:600;font-size:13px">Create New Video</div>
-            <div style="font-size:11px;text-align:center">Generate from prompt or upload</div>
-          </div>
-        </div>
-      </div>
+      <div id="projects-grid"></div>
+      <div id="project-feedback" role="status"></div>
     </div>
   </div>
 </div>
@@ -269,15 +280,24 @@
   <div class="flex flex-1 overflow-hidden">
     <div class="sidebar">
       <div class="logo"><div class="logo-mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="white"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg></div><span class="logo-name">SmartEdit<span style="color:var(--purple)">AI</span></span></div>
-      <div class="nav-item" onclick="goTo('dashboard')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M12 5l-7 7 7 7"/></svg>Back to Dashboard</div>
-      <div class="nav-item active"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>Upload Video</div>
+      <div class="nav-section-label">Studio</div>
+      <div class="nav-item" data-view="dashboard" onclick="goTo('dashboard')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Dashboard</div>
+      <div class="nav-item active" data-view="upload" onclick="goTo('upload')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>New Project</div>
+      <div class="nav-item" data-view="editor" onclick="goTo('editor')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>AI Editor</div>
+      <div class="nav-item" data-view="agents" onclick="goTo('agents')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>AI Agents</div>
+      <div class="nav-section-label">AI Tools</div>
+      <div class="nav-item" data-view="library" onclick="goTo('library')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>Visual Library</div>
+      <div class="nav-item" data-view="architecture" onclick="goTo('architecture')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>Architecture</div>
+      <div class="nav-section-label">Account</div>
+      <div class="nav-item" data-view="analytics" onclick="goTo('analytics')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Analytics</div>
+      <div class="nav-item" data-view="settings" onclick="goTo('settings')"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>Settings</div>
     </div>
     <div class="scroll-area flex-1 generation-page">
       <div class="generation-page-inner">
-        <h2 class="h3" style="margin-bottom:8px">Create Your Video</h2>
+        <h2 class="h3" style="margin-bottom:8px">New video</h2>
         <div class="creation-paths" style="display:flex;gap:18px;flex-wrap:wrap;margin-bottom:10px">
           <button style="background:none;border:0;padding:0;color:var(--cyan);font:inherit;cursor:pointer" onclick="openCreationPath('import')">Edit my video · Local</button>
-          <button style="background:none;border:0;padding:0;color:var(--purple);font:inherit;cursor:pointer" onclick="openCreationPath('ai')">Create with AI · Colab required</button>
+          <button style="background:none;border:0;padding:0;color:var(--purple);font:inherit;cursor:pointer" onclick="openCreationPath('ai')">Create from prompt</button>
         </div>
 
         <!-- ═══════════════════════════════════════════════════
@@ -287,16 +307,45 @@
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:10px">
             <div>
               <div style="display:flex;align-items:center;gap:10px">
-                <span style="font-size:16px">🔌</span>
-                <span style="font-size:14px;font-weight:700;color:#fff">Connect AI services</span>
+                <span style="font-size:16px"></span>
+                <span style="font-size:14px;font-weight:700;color:#fff">AI connection</span>
+                <select id="compute-device" aria-label="Run AI on" style="padding:7px 12px;background:#20202e;color:white;border:1px solid #7262c7;border-radius:8px;font-size:13px">
+                  <option value="colab">Google Colab</option><option value="local">This PC · Local GPU</option>
+                </select>
                 <div id="colab-status-dot" class="dot" style="background:#EF4444;width:8px;height:8px" title="Offline"></div>
                 <span id="colab-status-text" style="font-size:11px;color:var(--t4);font-weight:600">OFFLINE</span>
               </div>
-              <div style="font-size:11px;color:var(--t3);margin-top:3px;margin-left:26px">Paste the complete ONE-PASTE CONNECTION LINK from the running Colab cell (includes the access token).</div>
+              <div id="colab-link-help" style="font-size:11px;color:var(--t3);margin-top:3px;margin-left:26px">Paste the full connection link from your running Colab notebook.</div>
             </div>
             <div id="colab-model-badge" style="display:none;background:rgba(139,92,246,.15);border:1px solid rgba(139,92,246,.3);border-radius:8px;padding:4px 12px;font-size:11px;color:var(--purple);font-weight:700">qwen3:8b</div>
           </div>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <div id="local-controls" hidden>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <label>Ollama model <select id="local-model" style="background:#20202e;color:white;padding:8px;border-radius:8px"></select></label>
+              <button class="btn btn-primary" id="local-setup" type="button">Auto setup</button>
+              <button class="btn btn-secondary" id="local-refresh" type="button">Check GPU &amp; services</button>
+            </div>
+            <div id="setup-progress" hidden role="status" style="margin-top:12px;color:var(--cyan)"></div>
+            <dialog id="setup-review" aria-labelledby="setup-heading">
+              <h2 id="setup-heading">Review local AI setup</h2>
+              <p id="setup-hardware"></p>
+              <div id="setup-space"></div>
+              <div id="setup-items"></div>
+              <p id="setup-notes"></p>
+              <p id="setup-folder"></p>
+              <div class="setup-actions">
+                <button id="setup-cancel" type="button" class="btn btn-secondary">Cancel</button>
+                <button id="setup-confirm" type="button" class="btn btn-primary">Install &amp; start</button>
+              </div>
+            </dialog>
+            <p id="local-summary" aria-live="polite" style="font-size:13px;line-height:1.65;color:var(--t2);margin:10px 0;white-space:pre-line"></p>
+            <details style="font-size:12px;line-height:1.7;color:var(--t3)"><summary>Local setup and supported features</summary>
+              Auto setup checks memory and shows the estimated storage before installing. RTX cards with about 4 GB VRAM get SD 1.5. With 8 GB VRAM and 16 GB RAM the plan includes SDXL and Wan 2.1.
+              Models must fit available memory. 3D cartoons and animated charts work without these servers.
+              Local narration requires OmniVoice. Run Local GPU setup once. MuseTalk and character reference require Colab.
+            </details>
+          </div>
+          <div id="colab-controls" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
             <input id="colab-url-input" type="text"
               placeholder="Paste the full link: https://…/#smartedit=…"
               style="flex:1;min-width:260px;background:rgba(0,0,0,.4);border:1px solid rgba(139,92,246,.3);border-radius:10px;padding:10px 14px;color:#fff;font-size:13px;outline:none;font-family:JetBrains Mono,monospace"
@@ -304,12 +353,13 @@
             <button onclick="connectColab()" id="colab-connect-btn"
               style="background:linear-gradient(135deg,#8B5CF6,#06B6D4);color:#fff;border:none;border-radius:10px;padding:10px 20px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;transition:opacity .2s"
               onmouseover="this.style.opacity='.85'" onmouseout="this.style.opacity='1'">
-              ✅ Connect &amp; Test
+              Connect &amp; test
             </button>
             <button onclick="checkColabStatus()" title="Reconnect / Refresh status"
               style="background:rgba(255,255,255,.06);border:1px solid var(--bdr);border-radius:10px;padding:10px 14px;color:var(--t3);font-size:13px;cursor:pointer;transition:opacity .2s"
-              onmouseover="this.style.opacity='.7'" onmouseout="this.style.opacity='1'">🔄</button>
+              onmouseover="this.style.opacity='.7'" onmouseout="this.style.opacity='1'" aria-label="Refresh connection">↻</button>
           </div>
+          <label style="display:block;margin-top:10px;font-size:13px"><input type="checkbox" id="cloud-jobs"> Process projects on Colab · sends project media, scripts and edits to this runtime. Results download to this PC.</label>
           <div id="colab-connect-msg" style="margin-top:10px;font-size:12px;color:var(--t4);display:none"></div>
         </div>
 
@@ -318,17 +368,17 @@
         ════════════════════════════════════════════════════ -->
         <section id="generation-panel" aria-labelledby="generation-title">
           <header class="generation-header">
-            <div><h3 id="generation-title">Prompt to video</h3><p>Describe your idea. <button type="button" class="guide-link" onclick="openCreationGuide()">Video types &amp; step-by-step guide</button></p></div>
-            <span class="generation-badge">AI STUDIO</span>
+            <div><h3 id="generation-title">Prompt to video</h3><p><button type="button" class="guide-link" onclick="openCreationGuide()">Video guide</button></p></div>
+
           </header>
           <div class="generation-grid">
             <div class="generation-prompt">
               <label for="gen-video-prompt">Your video idea <span>Hindi or English</span></label>
-              <textarea id="gen-video-prompt" placeholder="Describe the subject, action and style, or paste your script.&#10;&#10;Example: A blue-haired avatar wakes in a holographic chamber. Start wide, then move close to his eyes. Cinematic lighting, blue accents."></textarea>
+              <textarea id="gen-video-prompt" placeholder="Describe a scene or paste your script…&#10;&#10;Try “A little fox discovers a glowing star in the forest. Show the journey in 3D.”"></textarea>
               <div class="generation-prompt-tools">
-                <button type="button" onclick="generateScriptWithAI()" id="edit-ai-btn">✨ Plan scenes</button>
+                <button type="button" onclick="generateScriptWithAI()" id="edit-ai-btn">Plan scenes</button>
                 <label for="edit-ai-scene-type">Scenes
-                  <select id="edit-ai-scene-type" aria-describedby="scene-type-help"><option value="auto">Auto shots / detect script</option><option value="ready">Ready script · Exact timestamps</option><option value="sentences">Sentences</option><option value="paragraphs">Paragraphs</option><option value="manual">Manual tags</option></select>
+                  <select id="edit-ai-scene-type" aria-describedby="scene-type-help"><option value="auto">Auto shots</option><option value="ready">Ready script · Exact timestamps</option><option value="sentences">Sentences</option><option value="paragraphs">Paragraphs</option><option value="manual">Manual tags</option></select>
                 </label>
               </div>
               <div class="generation-speed">                <label for="gen-motion-preset">Motion detail
@@ -354,6 +404,8 @@
               </fieldset>
               <p id="scene-type-help" class="generation-note">Auto plans shots from your idea. Other modes split a finished script.</p>
               <label class="generation-research"><input id="gen-research" type="checkbox" checked> Online references <span>· topic sent to Wikipedia</span></label>
+              <label class="generation-research"><input id="gen-academic" type="checkbox"> Also search OpenAlex · shares topic for academic references</label>
+              <details class="generation-note"><summary style="cursor:pointer">What runs automatically?</summary>Auto shots plans the opening, tone and supporting visuals. Ask for a two-speaker dialogue in Image story for alternating voices. Avatar mode creates slides and a presenter. Final AI exports include a thumbnail and publishing details, plus a short highlight when whole scenes fit.</details>
               <details class="generation-note"><summary>Script, music &amp; character options</summary>
                 <p>Ready script: use <strong>0–5 sec: Visual: … Voiceover: “…” Text: “…”</strong>. Slots must be continuous from 0. Timestamps and supplied dialogue are preserved. Long motion slots may need splitting; Image story supports longer scenes.</p>
                 <label>Background instrumental <select id="gen-auto-music"><option value="off">Off / use attached audio</option><option value="cinematic">Cinematic · Local composer</option><option value="uplifting">Uplifting · Local composer</option><option value="calm">Calm · Local composer</option></select></label>
@@ -363,8 +415,8 @@
             </div>
             <div class="generation-settings">
               <div class="generation-fields">
-                <label for="gen-video-mode">Video creation
-                  <select id="gen-video-mode"><option value="hybrid">Hybrid · 1 motion shot + images</option><option value="motion">Full AI motion · Slowest</option><option value="images">Image story · Fastest</option><option value="avatar">Avatar explainer · Slides + voice</option></select>
+                <label for="gen-video-mode">Creation mode
+                  <select id="gen-video-mode"><option value="auto">Auto · Match prompt</option><option value="3d">3D cartoon · Custom character</option><option value="code">Code animation · Text & charts</option><option value="hybrid">Hybrid · 1 motion shot + images</option><option value="motion">Full AI motion · Slowest</option><option value="images">Image story · Fastest</option><option value="avatar">Avatar explainer · Slides + voice</option></select>
                 </label>
                 <label for="gen-video-style">Visual style
                   <select id="gen-video-style">
@@ -390,7 +442,7 @@
                   <input id="gen-video-duration" type="range" min="10" max="60" step="5" value="20" oninput="document.getElementById('gen-dur-val').textContent=this.value+'s'">
                 </label>
                 <label for="gen-narration-timing">Narration timing
-                  <select id="gen-narration-timing" aria-describedby="narration-timing-help"><option value="exact" selected>Exact target · Fit script to duration</option><option value="natural">Natural pace · Follow the voice</option></select>
+                  <select id="gen-narration-timing" aria-describedby="narration-timing-help"><option value="exact" selected>Fit target duration</option><option value="natural">Follow narration</option></select>
                 </label>
               </div>
               <div class="generation-toggles">
@@ -398,7 +450,7 @@
                 <label><input id="gen-captions" type="checkbox" checked> Show subtitles</label>
                 <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('studio-voice-language').value=document.getElementById('gen-video-lang').value;goTo('settings')">Voice settings &amp; preview</button>
               </div>
-              <p id="narration-timing-help" class="generation-note">Exact target fits auto-written narration to the selected duration before creating visuals, with short scene pauses. Natural pace ends each scene with the speech, so the final length can differ. Captions follow the voice in both modes.</p>
+              <p id="narration-timing-help" class="generation-note">Fit target adjusts the script to your duration. Follow narration lets the voice set the length.</p>
               <div id="avatar-lipsync-row" class="generation-note" hidden><label><input type="checkbox" id="gen-lipsync" disabled> Lip-sync unavailable in this mode</label><span>For a talking presenter, choose Avatar explainer → MuseTalk · Talking portrait.</span></div>
               <p id="gen-mode-help" class="generation-note">One motion opening, then animated images and narration. Try Draft video preview first. Motion still depends on Colab GPU speed.</p>
             </div>
@@ -410,21 +462,18 @@
           </footer>
         </section>
 
-        <div style="display:flex;align-items:center;gap:16px;margin-bottom:24px">
-          <div style="flex:1;height:1px;background:var(--bdr)"></div>
-          <div style="font-size:12px;color:var(--t4);font-weight:700;text-transform:uppercase">OR</div>
-          <div style="flex:1;height:1px;background:var(--bdr)"></div>
-        </div>
-
-        <div style="font-weight:700;font-size:14px;margin-bottom:16px;color:var(--t1)">Edit your own video</div>
+        <section id="manual-import" aria-label="Edit your own video">
+        <div class="source-card">
+        <h3>Choose a video</h3>
+        <p>Trim clips, add text and music, then export an MP4 on this computer.</p>
         <!-- Drop Zone -->
         <div class="drop-zone" id="drop-zone" ondragover="dzDragOver(event)" ondragleave="dzDragLeave(event)" ondrop="dzDrop(event)" onclick="dzClick()">
           <div id="dz-idle">
             <div style="width:72px;height:72px;background:rgba(139,92,246,.1);border-radius:20px;display:flex;align-items:center;justify-content:center;margin:0 auto 20px">
               <svg width="36" height="36" fill="none" stroke="var(--purple)" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             </div>
-            <div class="h4" style="margin-bottom:8px">Drop your video file here</div>
-            <p style="font-size:13px;color:var(--t2);margin-bottom:18px">or click to browse from your computer</p>
+            <div class="h4" style="margin-bottom:8px">Drop a video here</div>
+            <p class="browse-label">Browse files</p>
             <div class="flex gap-8 justify-center"><span class="tag tag-p">MP4</span><span class="tag tag-p">MOV</span><span class="tag tag-p">WebM</span><span class="tag tag-p">MKV</span></div>
             <p style="font-size:12px;color:var(--t4);margin-top:14px">Maximum file size: 500 MiB</p>
           </div>
@@ -437,8 +486,9 @@
         </div>
         <input type="file" id="file-input" accept=".mp4,.mov,.mkv,.webm" style="display:none" onchange="fileSelected(event)"/>
 
-        <section class="card upload-processing-options" style="padding:20px;margin-top:20px" aria-labelledby="upload-options-title">
-          <h3 id="upload-options-title" class="h4">Choose your video output</h3>
+        </div>
+        <section class="card upload-processing-options" aria-labelledby="upload-options-title">
+          <h3 id="upload-options-title" class="h4">Audio &amp; captions</h3>
           <div class="import-option-row">
             <div><label for="upload-language" class="import-option-title">1. Original speech language</label><p>The language spoken in your uploaded video.</p></div>
             <select id="upload-language" class="btn btn-secondary"><option value="en">English</option><option value="hi">Hindi</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option></select>
@@ -453,14 +503,21 @@
             <div><label class="import-option-title" for="upload-transcribe"><input type="checkbox" id="upload-transcribe"> <span id="upload-caption-label">3. Add captions</span></label><p id="upload-caption-help">Captions follow the original speech language.</p></div>
           </div>
           <p id="upload-output-summary" class="import-output-summary" aria-live="polite"></p>
-          <p id="upload-dub-help" hidden class="import-option-note">Dubbing needs a connected Colab. Original speech and music are replaced. Captions printed into the picture remain; lips are not re-synced.</p>
-          <p id="upload-local-help" class="import-option-note">Editing and export work locally. Creating captions may download the speech model on first use.</p>
+          <div id="upload-dub-help" hidden>
+            <label class="import-option-title"><input id="dub-background" type="checkbox" checked> Keep music &amp; sound effects</label>
+            <p class="import-option-note">Separates speech locally. Some voices or effects may bleed through. First download 67 MB.</p>
+            <label class="import-option-title"><input id="dub-lips" type="checkbox" checked> Auto lip sync · detect active speaker</label>
+            <p class="import-option-note">Use a clear front-facing speaker. Wav2Lip is for research and non-commercial use. First download 145 MB.</p>
+            <p class="import-option-note">Dubbing requires a translation model and voice service. Captions printed in the picture remain.</p>
+          </div>
+          <p id="upload-local-help" class="import-option-note">Local editing is available. With cloud processing enabled, project files are uploaded to your connected Colab runtime.</p>
         </section>
 
         <button class="btn btn-primary w-full" style="margin-top:18px;padding:15px;font-size:15px;border-radius:14px" onclick="startProcessingFlow()">
           <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M5 3l14 9-14 9V3z"/></svg>
-          <span id="upload-action-label">Import video</span>
+          <span id="upload-action-label">Open in manual editor</span>
         </button>
+        </section>
       </div>
     </div>
   </div>
@@ -549,7 +606,7 @@
     <!-- LEFT: Transcript -->
     <div class="panel-left">
       <div class="panel-header">
-        <div class="panel-label" style="color:var(--purple)">AI Transcript</div>
+        <div class="panel-label">Transcript</div>
         <div class="sub-tabs" id="tr-tabs">
           <div class="sub-tab active" onclick="subTab(this,event)">Words</div>
           <div class="sub-tab" onclick="subTab(this,event)">Topics</div>
@@ -619,19 +676,20 @@
           <div class="pill-opt" onclick="setSpeed(2,this)">2x</div>
         </div>
       </div>
-      <!-- Natural Language Edit Agent Console -->
+      <details id="assistant-drawer">
+      <summary>AI edit assistant <span>Describe an edit</span></summary>
       <div class="nl-edit-bar">
-        <span class="tag tag-y" style="font-size:8px;flex-shrink:0">AI EDIT ASSISTANT</span>
         <select id="edit-agent-scope" aria-label="Edit scope"><option value="all">Whole video</option><option value="selected">Selected clip</option></select>
-        <input class="nl-edit-input" id="ed-nl-input" aria-label="Describe video edits" maxlength="3000" placeholder="Portrait, volume 50%, brighten" onkeypress="if(event.key==='Enter') handleNLCommand('ed-nl-input')">
+        <input class="nl-edit-input" id="ed-nl-input" aria-label="Describe video edits" maxlength="3000" placeholder="2 se 5 sec tak volume 30% aur brighten" onkeypress="if(event.key==='Enter') handleNLCommand('ed-nl-input')">
         <button id="edit-agent-apply" class="btn btn-primary btn-xs" onclick="handleNLCommand('ed-nl-input')">Apply edits</button>
         <button id="edit-agent-cancel" class="btn btn-secondary btn-xs" hidden>Cancel</button>
       </div>
       <div class="edit-agent-console">
         <div class="edit-agent-examples" id="edit-agent-examples"></div>
-        <div id="edit-agent-status" role="status" aria-live="polite">Describe cuts, speed, framing, color, audio or caption text. Free Colab/Ollama handles flexible wording.</div>
-        <details><summary>What can I ask?</summary>Try “keep 2 to 8 seconds”, “clip 2 speed 1.5”, “add caption &quot;Welcome&quot;” or “make the video natural and clean”. Frame, color and audio noise reduction settings affect the whole video. Background/face replacement, lip sync and automatic speech translation are not available in this edit box. Review the preview, then Export for the final MP4.</details>
+        <div id="edit-agent-status" role="status" aria-live="polite">Describe your edit. Object detection downloads 158 MB on first use. Connect Ollama or Colab for free-form edits.</div>
+        <details><summary>What can I ask?</summary>Choose Whole video for timestamps. Try “0 to 3 seconds replace gold star with planet” or “4 to 7 seconds generate footage of 3D Saturn”. Try “Replace the mug with a succulent in a ceramic planter”. A custom replacement is generated once and reused as the camera moves. Vision scans in 30-second batches and downloads a 158 MB detector on first use. Planet and ball graphics work locally. Custom replacements need an image service. Review tracking before export. Cutaways replace visuals within one clip and keep its audio. Other motion prompts need Local GPU or Colab. Try “Pehle 2 seconds black and white rakho, aakhri 2 seconds fade out”. “Yaha se 2 sec ke liye mute” starts at the playhead. Try “2 se 5 sec tak volume 30% aur brighten”, “mute 00:01 to 00:03”, “keep 2 to 8 seconds”, “clip 2 speed 1.5”, “add caption &quot;Welcome&quot;” or “make the video natural and clean”. Frame, color and audio noise reduction settings affect the whole video. Background/face replacement, lip sync and automatic speech translation are not available in this edit box. Review the preview, then Export for the final MP4.</details>
       </div>
+      </details>
     </div>
 
     <!-- RIGHT: Decision Engine -->
@@ -853,7 +911,7 @@
         <!-- Rendering -->
         <div class="setting-group">
           <div class="setting-group-header" style="color:var(--green)">🎬 Rendering & Export</div>
-          <div class="setting-row"><div><div class="setting-label">Output Resolution</div></div><div class="pill-group"><div class="pill-opt" onclick="pickPill(this)">720p</div><div class="pill-opt" onclick="pickPill(this)">1080p</div><div class="pill-opt active" onclick="pickPill(this)">1080p</div></div></div>
+          <div class="setting-row"><div><div class="setting-label">Output Resolution</div></div><div class="pill-group"><div class="pill-opt" onclick="pickPill(this)">720p</div><div class="pill-opt" onclick="pickPill(this)">1080p</div><div class="pill-opt" onclick="pickPill(this)">2160p</div></div></div>
           <div class="setting-row"><div><div class="setting-label">Video Codec</div></div><div class="pill-group"><div class="pill-opt" onclick="pickPill(this)">H.264</div><div class="pill-opt active" onclick="pickPill(this)">H.265</div><div class="pill-opt" onclick="pickPill(this)">AV1</div></div></div>
           <div class="setting-row"><div><div class="setting-label">Frame Rate</div></div><div class="pill-group"><div class="pill-opt" onclick="pickPill(this)">24fps</div><div class="pill-opt" onclick="pickPill(this)">30fps</div><div class="pill-opt active" onclick="pickPill(this)">30fps</div></div></div>
           <div class="setting-row"><div><div class="setting-label">GPU Acceleration</div><div class="setting-desc">NVIDIA CUDA / Apple M-series</div></div><div class="toggle on" onclick="this.classList.toggle('on')"></div></div>

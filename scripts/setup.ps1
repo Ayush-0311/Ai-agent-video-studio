@@ -1,8 +1,6 @@
 param([switch]$SkipModels)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$runtimeRoot = Join-Path $projectRoot '.runtime'
-$downloadRoot = Join-Path $runtimeRoot 'downloads'
 $pythonExe = Join-Path $projectRoot 'backend\.venv\Scripts\python.exe'
 Set-Location -LiteralPath $projectRoot
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -26,54 +24,16 @@ function Find-Python {
     $command = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($command) { $candidates += $command.Source }
     foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath $candidate) {
-            & $candidate -c 'import sys; sys.exit(0 if sys.version_info >= (3,11) else 1)' 2>$null
+        if ((Test-Path -LiteralPath $candidate) -and $candidate -notlike '*\WindowsApps\python.exe') {
+            & $candidate -c 'import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] <= (3,14) and sys.maxsize > 2**32 else 1)' 2>$null
             if ($LASTEXITCODE -eq 0) { return $candidate }
         }
     }
     return $null
 }
 function Ensure-FFmpeg {
-    # A script path avoids Windows PowerShell 5.1 stripping quotes in python -c.
-    $found = & $pythonExe (Join-Path $projectRoot 'backend\runtime_tools.py')
-    if ($LASTEXITCODE -eq 0 -and $found) {
-        $candidate = Get-Command $found.Trim() -ErrorAction SilentlyContinue
-        if ($candidate) {
-            $probe = Join-Path (Split-Path -Parent $candidate.Source) 'ffprobe.exe'
-            if (Test-Path -LiteralPath $probe) {
-                & $probe -version *> $null
-                if ($LASTEXITCODE -eq 0) { Write-Host 'Reusing installed FFmpeg and FFprobe.'; return }
-            }
-        }
-    }
-    New-Item -ItemType Directory -Path $downloadRoot -Force | Out-Null
-    $baseUrl = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip'
-    $checksum = (Invoke-WebRequest ($baseUrl + '.sha256') -UseBasicParsing).Content
-    if ($checksum -is [byte[]]) { $checksum = [Text.Encoding]::UTF8.GetString($checksum) }
-    $match = [regex]::Match([string]$checksum, '(?i)\b[0-9a-f]{64}\b')
-    if (!$match.Success) { throw 'FFmpeg publisher did not return a valid SHA256 checksum.' }
-    $expected = $match.Value
-    $archive = Join-Path $downloadRoot 'ffmpeg.zip'
-    $partial = Join-Path $downloadRoot 'ffmpeg.zip.partial'
-    if (!(Test-Path -LiteralPath $archive) -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
-        if (!(Get-Command curl.exe -ErrorAction SilentlyContinue)) { throw 'Windows curl.exe is required for resumable FFmpeg download.' }
-        $downloaded = $false
-        for ($attempt = 1; $attempt -le 2; $attempt++) {
-            Write-Host "Downloading FFmpeg + FFprobe (resume enabled), attempt $attempt..."
-            & curl.exe --fail --location --retry 3 --connect-timeout 30 --continue-at - --output $partial $baseUrl
-            $curlExit = $LASTEXITCODE
-            if ((Test-Path -LiteralPath $partial) -and (Get-FileHash -LiteralPath $partial -Algorithm SHA256).Hash -eq $expected) {
-                Move-Item -LiteralPath $partial -Destination $archive -Force
-                $downloaded = $true
-                break
-            }
-            if ($curlExit -ne 0 -and $curlExit -notin @(33, 22)) { throw 'FFmpeg download interrupted. Rerun SETUP to resume.' }
-            # Only our failed download is discarded; installed tools remain intact.
-            if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
-        }
-        if (!$downloaded) { throw 'FFmpeg checksum verification failed. No downloaded program was executed.' }
-    }
-    Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $runtimeRoot 'ffmpeg') -Force
+    & $pythonExe (Join-Path $projectRoot 'scripts\prepare_media.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Media tool setup failed. Check internet access and rerun setup.' }
 }
 
 $setupLock = New-Object System.Threading.Mutex($false, 'Local\SmartEditFirstTimeSetup')
@@ -87,7 +47,8 @@ try {
     if (!$bootstrapPython) { Install-Prerequisite 'Python.Python.3.11'; $bootstrapPython = Find-Python }
     if (!$bootstrapPython) { throw 'Python was not found after installation. Reopen SETUP.' }
     if ((Test-Path -LiteralPath $pythonExe) -and $bootstrapPython -ne $pythonExe) {
-        throw 'The existing backend\.venv is broken or uses Python older than 3.11. Rename that environment folder and rerun SETUP; projects and media are stored separately.'
+        & $bootstrapPython -m venv (Join-Path $projectRoot 'backend\.venv')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not repair the copied virtual environment.' }
     }
     if (!(Get-Command node.exe -ErrorAction SilentlyContinue) -or !(Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         Install-Prerequisite 'OpenJS.NodeJS.LTS'
@@ -111,16 +72,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Local model preparation failed. Rerun SETUP to resume.' }
     }
     if (!(Test-Path -LiteralPath (Join-Path $env:WINDIR 'Fonts\Nirmala.ttf'))) {
-        throw 'Nirmala UI font is missing. Restore Windows supplemental fonts for Hindi captions, then rerun SETUP.'
+        Write-Warning 'Nirmala UI is missing. Hindi text rendering may require Windows supplemental fonts.'
     }
     Write-Host '[6/6] Checking installed tools...'
     & $pythonExe (Join-Path $PSScriptRoot 'check_install.py')
     if ($LASTEXITCODE -ne 0) { throw 'Installation check failed.' }
-    Write-Host 'SETUP COMPLETE. Local tools and selected models are ready.'
-    Write-Host 'Next: upload colab/SmartEdit_Colab.ipynb, select GPU, and run its setup cell.'
-    Write-Host 'Leave MOTION_ENGINE on auto for T4-compatible Wan. Optional LTX 13B needs A100-class GPU (38 GiB VRAM / 48 GiB RAM).'
-    Write-Host 'Colab downloads its own selected planner, OmniVoice, image and motion weights.'
-    Write-Host 'Paste its ONE-PASTE CONNECTION LINK into SmartEdit. Existing Colab sessions need the updated notebook.'
+    Write-Host 'SETUP COMPLETE. Run 2. LAUNCH SmartEdit, then Create from prompt > This PC.'
+    Write-Host 'Review local AI storage and click Install and start. Colab is optional.'
 } catch {
     Write-Host "SETUP FAILED: $($_.Exception.Message)" -ForegroundColor Red
     exit 1

@@ -80,7 +80,8 @@ try {
     if ($health.runtime_fingerprint -ne $expectedFingerprint) { throw 'Backend version does not match this editor. Relaunch SmartEdit.' }
     Write-Host 'SmartEdit production backend is ready.'
     if ($Action -eq 'Backend') { exit 0 }
-    Write-Host 'Colab: run colab\SmartEdit_Colab.ipynb on a GPU runtime.'
+    Write-Host 'Local setup: Create from prompt > This PC > review storage and confirm.'
+    Write-Host 'Optional Colab: run colab\SmartEdit_Colab.ipynb on a GPU runtime.'
     Write-Host 'Wait for SMARTEDIT CONNECTION READY, then paste the ONE-PASTE CONNECTION LINK into the app.'
     # Electron is the user-requested visible app; only the backend runs hidden.
     Start-Process -FilePath $electronExe -ArgumentList ('"' + $projectRoot + '"') -WorkingDirectory $projectRoot | Out-Null

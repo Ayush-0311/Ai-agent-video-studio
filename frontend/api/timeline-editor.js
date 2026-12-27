@@ -342,17 +342,86 @@
         if (type === 'checkbox') input.checked = !!value; else input.value = value;
         if (type === 'number') input.step = '.01'; row.append(input); form.append(row); return input;
     }
+    const rangePanel = make('details');
+    rangePanel.style.cssText='padding:10px 0;border-bottom:1px solid var(--bdr);font-size:12px';
+    const rangeTitle=make('summary','Edit time range');
+    rangePanel.id='range-panel';
+    rangeTitle.style.cssText='cursor:pointer;color:var(--cyan);font-weight:600';
+    rangePanel.append(rangeTitle);
+    const hint=make('p','Move the playhead and mark both ends, or enter timeline seconds. Cuts apply across clips.');
+    hint.style.cssText='line-height:1.5;margin:8px 0;color:var(--t2)';
+    rangePanel.append(hint);
+    const marks=['Start','End'].map(label=>{
+        const row=make('div');
+        row.style.cssText='display:flex;gap:6px;margin:6px 0';
+        const input=make('input'), button=make('button','Mark '+label.toLowerCase(),'edit-tool-btn');
+        input.type='number'; input.step='any'; input.min='0'; input.placeholder=label+' (s)';
+        input.id='range-'+label.toLowerCase(); input.setAttribute('aria-label',label+' in timeline seconds');
+        input.style.cssText='min-width:0;flex:1;padding:6px;border:1px solid var(--bdr);border-radius:5px;background:var(--bg);color:inherit';
+        button.onclick=()=>{pause();input.value=String(currentTime);};
+        row.append(input,button);rangePanel.append(row);return input;
+    });
+    function editRange(keep) {
+        const [start,end]=marks.map(input=>input.valueAsNumber);
+        const total=scenes().at(-1)?.e || 0;
+        if (!(start>=0 && end>start && end<=total+1e-6))
+            throw new Error('Enter a start and a later end within the timeline.');
+        const parts=[];
+        for (const scene of scenes()) {
+            const intervals=keep ? [[start,end]] : [[0,start],[end,total]];
+            let used=false;
+            for (const [from,to] of intervals) {
+                const a=Math.max(scene.s,from), b=Math.min(scene.e,to);
+                if (b-a<1e-6) continue;
+                const part=clone(scene);
+                if (a>scene.s+1e-6 || b<scene.e-1e-6) {
+                    S.materialize(part);
+                    if (!part.asset_id) throw new Error('Render the storyboard before cutting inside a generated scene.');
+                    const speed=part.speed||1, base=part.sourceStart||0;
+                    if (b-a<.1-1e-6 || (b-a)*speed<.1-1e-6)
+                        throw new Error('Adjust the marks to leave at least 0.1 seconds per clip and source segment.');
+                    part.sourceStart=base+(a-scene.s)*speed;
+                    part.sourceEnd=base+(b-scene.s)*speed;
+                    part.effects=S.sliceEffects(part.effects,(a-scene.s)/(scene.e-scene.s),(b-scene.s)/(scene.e-scene.s));
+                    part.s=a; part.e=b;
+                    // Timed captions use absolute source timestamps in both preview and export.
+                    if (part.caption_words?.length && part.text===part.caption_source_text) {
+                        part.caption_words=part.caption_words.filter(w=>w.end>part.sourceStart && w.start<part.sourceEnd);
+                        part.text=part.caption_source_text=part.caption_words.map(w=>w.text).join(' ');
+                    }
+                }
+                if (used) {part.id=S.uid();part.studio_id=S.uid();}
+                used=true;
+                parts.push(part);
+            }
+        }
+        if (!parts.length || parts.length>120) throw new Error('Keep between 1 and 120 clips on the timeline.');
+        S.history();
+        AgentPipeline.state.scenes=parts;
+        currentTime=keep?0:Math.min(start,Math.max(0,total-(end-start)-1/30));
+        window.selectedClipId=(keep?parts[0]:parts.find(p=>p.s>=end-1e-6)||parts.at(-1)).id;
+        S.updateViews();
+    }
+    const rangeActions=make('div');
+    rangeActions.style.cssText='display:flex;flex-wrap:wrap;gap:6px';
+    for(const keep of [false,true]){
+        const button=make('button',keep?'Keep only':'Remove range','edit-tool-btn');
+        button.id=keep?'range-keep':'range-remove';button.onclick=guarded(()=>editRange(keep));
+        rangeActions.append(button);
+    }
+    rangePanel.append(rangeActions);
     window.buildDecisionPanel = () => {
         const host = $('decision-list'); host.replaceChildren();
         const s = getSelectedScene(), p = S.getProject();
         if (!p) return;
+        host.append(rangePanel);
         const form = make('form'); form.append(make('h3', s ? 'Clip properties' : 'Select a video clip'));
         if (s) {
             const source = info(s);
-            field(form, 'Source in (seconds)', 'clip-source-in', 'number', source?.start ?? s.sourceStart ?? 0).min = '0';
-            field(form, 'Source out (seconds)', 'clip-source-out', 'number', source?.end ?? s.sourceEnd ?? (s.e-s.s)*(s.speed||1)).max = sourceLimit(s);
+            field(form, 'Source in (s)', 'clip-source-in', 'number', source?.start ?? s.sourceStart ?? 0).min = '0';
+            field(form, 'Source out (s)', 'clip-source-out', 'number', source?.end ?? s.sourceEnd ?? (s.e-s.s)*(s.speed||1)).max = sourceLimit(s);
             const speed = field(form, 'Clip speed', 'clip-speed', 'number', source?.speed || s.speed || 1); speed.min = '.5'; speed.max = '2';
-            const volume = field(form, 'Clip volume (0–100%)', 'clip-volume', 'number', Math.round((s.volume ?? 1)*100)); volume.min='0'; volume.max='100';
+            const volume = field(form, 'Volume (%)', 'clip-volume', 'number', Math.round((s.volume ?? 1)*100)); volume.min='0'; volume.max='100';
             field(form, 'Frame fit', 'clip-fit', 'select', s.fit || 'contain', [['contain','Fit full frame'],['cover','Fill / center crop']]);
             field(form, 'Mirror horizontally', 'clip-flip', 'checkbox', s.flip);
             field(form, 'Mute source audio', 'clip-muted', 'checkbox', s.muted);
@@ -437,7 +506,7 @@
         if (p.music_id) { const remove=make('button','Remove music','btn btn-secondary btn-sm'); remove.type='button'; remove.onclick=guarded(()=>{S.history();p.music_id='';music.pause();S.updateViews();}); output.append(remove); }
         output.append(make('p', 'Color and screen-text preview are approximate. Export applies final typography, audio cleanup, automatic instrumental and music ducking. Uploaded music takes priority.', 'editor-help')); host.append(output);
     };
-    $('view-editor').querySelector('.panel-right .panel-label').textContent = 'CLIP & VIDEO SETTINGS';
+    $('view-editor').querySelector('.panel-right .panel-label').textContent = 'Inspector';
     $('de-tabs').style.display = 'none';
     let editController=null;
     const editStatus=$('edit-agent-status');
@@ -445,7 +514,7 @@
         editStatus.dataset.state=state;editStatus.replaceChildren(make('div',message));
         if(changes.length){const list=make('ul');for(const text of changes)list.append(make('li',text));editStatus.append(list);}
     }
-    for(const [label,command] of [['Natural polish','Make the video natural and clean'],['Make a reel','Portrait, volume 50%, brighten'],['Trim footage','Keep 2 to 8 seconds'],['Caption text','Add caption "Welcome"']]) {
+    for(const [label,command] of [['Natural polish','Make the video natural and clean'],['Make a reel','Portrait, volume 50%, brighten'],['Trim footage','Keep 2 to 8 seconds'],['Caption text','Add caption "Welcome"'],['Replace object','Replace the star with a planet'],['Smart cutaway','Add a 3D Saturn shot when the star appears']]) {
         const button=make('button',label);button.onclick=()=>{$('ed-nl-input').value=command;$('ed-nl-input').focus();};$('edit-agent-examples').append(button);
     }
     const connectAI=make('button','Connect AI');connectAI.onclick=()=>goTo('settings');$('edit-agent-examples').append(connectAI);
@@ -465,13 +534,30 @@
             requestProject.scenes.forEach((clip,i)=>{const rendered=S.validPreview(scenes()[i])&&scenes()[i].renderedAsset;if(!clip.asset_id&&rendered){clip.asset_id=rendered.asset_id;clip.media_kind='video';clip.start=0;clip.end=rendered.duration;clip.speed=rendered.duration/(scenes()[i].e-scenes()[i].s);}});
             reportEdit('Understanding your request and validating supported edits…');
             const selectedId=getSelectedScene()?.studio_id||'';
-            const result=await S.api('/edit','POST',{project:requestProject,command,scope:$('edit-agent-scope').value,selected_id:selectedId,playhead:currentTime},{signal:controller.signal});
+            let result=await S.api('/edit','POST',{project:requestProject,command,scope:$('edit-agent-scope').value,selected_id:selectedId,playhead:currentTime},{signal:controller.signal,timeout:99000});
+            if(result.status==='queued'){
+                clearTimeout(timer);
+                const path='/jobs/'+result.job_id;
+                const cancelJob=()=>S.api(path+'/cancel','POST').catch(()=>{});
+                controller.signal.addEventListener('abort',cancelJob,{once:true});
+                try{
+                    reportEdit('Creating footage. Your original timeline stays unchanged until the shot is ready.');
+                    while(!controller.signal.aborted){
+                        const job=await S.api(path,'GET',undefined,{signal:controller.signal});
+                        if(job.status==='completed'){result=job.result;break;}
+                        if(job.status!=='running')throw new Error(job.error||'Visual edit stopped.');
+                        reportEdit((job.events?.at(-1)?.message||'Creating footage')+' · '+job.progress+'%');
+                        await new Promise(resolve=>setTimeout(resolve,1000));
+                    }
+                }finally{controller.signal.removeEventListener('abort',cancelJob);}
+            }
             if(controller.signal.aborted)throw new DOMException('Cancelled','AbortError');
             if(result.status!=='applied'){reportEdit(result.message,'error');return;}
             if(S.busy()||JSON.stringify(S.collect())!==before)throw new Error('The timeline changed while the assistant was thinking. Please apply your request again to the updated video.');
             const time=currentTime;S.history();S.loadProject(result.project,'agent');
             const selected=scenes().find(s=>s.studio_id===selectedId);if(selected)selectClip(selected.id);
-            seekTo(Math.min(time,DURATION));input.value='';
+            seekTo(Math.min(time,DURATION));
+            if(input.value.trim()===command)input.value='';
             reportEdit(`${result.engine} · Edits applied. Review the preview, then Export. Ctrl+Z undoes this request.`,'applied',result.changes);
             toast('Edits applied to the video timeline.');
         } catch(error) {
@@ -482,7 +568,7 @@
     };
     async function importMedia(files) {
         if (!files.length) return;
-        if (scenes().length + files.length > 30) throw new Error('A project supports up to 30 clips.');
+        if (scenes().length + files.length > 120) throw new Error('A project supports up to 120 clips.');
         const received=[];
         for (const file of files) { const media=await S.upload(file); if (!['video','image'].includes(media.kind)) throw new Error('Add video or image files here. Use + Audio for music.'); received.push(media); }
         // Commit all successfully validated uploads together, so one undo restores the timeline.
@@ -496,6 +582,43 @@
     tool('← Move',()=>moveSelectedClip(-1),'editor-move-left'); tool('Move →',()=>moveSelectedClip(1),'editor-move-right'); tool('Paste',()=>pasteClip(),'editor-paste');
     window.addAudioTrack = () => {const input=make('input');input.type='file';input.accept='audio/*';input.onchange=guarded(async()=>{if(!input.files[0])return;const media=await S.upload(input.files[0]);if(media.kind!=='audio')throw new Error('Choose an audio file.');S.history();S.getProject().music_id=media.id;S.updateViews();});input.click();};
     const ratioChange = guarded(ratio => { if (!S.getProject() || !['16:9','9:16','1:1'].includes(ratio)) return; S.history(); S.getProject().aspect_ratio=ratio; AgentPipeline.state.aspectRatio=selectedPreset=currentAspectRatio=ratio; S.updateViews(); });
+    const drop=$('drop-zone');
+    drop.tabIndex=0;drop.setAttribute('role','button');drop.setAttribute('aria-label','Choose a video file');
+    $('upload-action-label').parentElement.disabled=!SmartEditBackend.selectedFile;
+    drop.onkeydown=e=>{if(e.target===drop && ['Enter',' '].includes(e.key)){e.preventDefault();drop.click();}};
+    document.querySelectorAll('.creation-paths button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===1)));
+    const editor=$('view-editor'), top=editor.querySelector('.topbar');
+    top.querySelector('button').title='Back to dashboard';
+    top.querySelector('[onclick="shareVideo()"]').title='Share video';
+    $('play-pause-btn').title='Play or pause (Space)';
+    const more=make('div');more.id='more-tools';more.popover='auto';
+    const disclosure=make('button','More tools ▴','edit-tool-btn');
+    disclosure.id='more-tools-button';
+    disclosure.popoverTargetElement=more;
+    toolbar.append(disclosure,more);
+    for(const id of ['editor-edit-scene','editor-paste','editor-move-left','editor-move-right']) more.append($(id));
+    more.addEventListener('click',e=>{if(e.target.closest('button'))more.hidePopover();});
+    more.addEventListener('toggle',()=>{
+        if(!more.matches(':popover-open'))return;
+        const r=disclosure.getBoundingClientRect();
+        more.style.left=Math.max(6,Math.min(innerWidth-more.offsetWidth-6,r.right-more.offsetWidth))+'px';
+        more.style.top=Math.max(6,r.top-more.offsetHeight-6)+'px';
+    });
+    toolbar.prepend($('editor-add-media'));
+    const rangeTool=tool('Edit range',()=>{
+        if (!rangePanel.isConnected) throw new Error('Open a project first.');
+        rangePanel.open=true; rangePanel.scrollIntoView({block:'nearest'});
+        marks[0].focus({preventScroll:true});
+    },'edit-range');
+    disclosure.before(rangeTool);
+    const speedSelect=make('select');speedSelect.id='compact-speed';
+    speedSelect.setAttribute('aria-label','Preview speed');
+    for (const pill of $('speed-pills').children) {
+        speedSelect.add(new Option(pill.textContent,pill.textContent,false,pill.classList.contains('active')));
+        pill.addEventListener('click',()=>speedSelect.value=pill.textContent);
+    }
+    speedSelect.onchange=()=>$('speed-pills').children[speedSelect.selectedIndex].click();
+    $('speed-pills').after(speedSelect);
     window.switchAspectRatio = ratioChange; window.setExportPreset=ratioChange;
     function syncExportOptions() {
         const p=S.getProject();if(!p)return;
@@ -512,13 +635,15 @@
     window.addEventListener('studio:changed', event => {
         pause();
         const reason=event.detail.reason;
+        for (const input of marks) input.value='';
+        if(reason==='load'||reason==='import') rangePanel.open=false;
         if(editStatus.dataset.state==='applied'&&!['agent','export'].includes(reason))reportEdit('Timeline updated. The preview shows your current edits.');
         if(reason==='load'||reason==='import'){undo=[];redo=[];clipboard=null;window.selectedClipId=scenes()[0]?.id??null;loadedKey='';invalidateExport();}
         else if(reason==='export'){exportURL=window.lastVideoDownloadUrl||'';download.href=exportURL+'?download=1';download.hidden=!exportURL;}
         else invalidateExport();
         if(!scenes().some(s=>s.id===window.selectedClipId))window.selectedClipId=scenes()[0]?.id??null;
         syncExportOptions();buildTracks();buildDecisionPanel();updateEditorToolbar();toolbar.style.display='flex';syncPreview(true);
-        $('ed-project-sub').textContent=`${scenes().length} CLIPS · ${DURATION.toFixed(2)}s · ${reason==='export'?'EXPORTED':'EDITABLE TIMELINE'}`;
+        $('ed-project-sub').textContent=`${scenes().length} ${scenes().length===1?'clip':'clips'} · ${DURATION.toFixed(2)}s · ${reason==='export'?'Exported':'Timeline'}`;
         for(const s of scenes()) if(s.asset_id&&!metadata.has(s.asset_id)) {
             metadata.set(s.asset_id, null);
             S.api('/assets/'+s.asset_id+'/metadata').then(meta=>{metadata.set(s.asset_id,meta);s.sourceDuration=meta.duration;if(!document.activeElement?.closest('#decision-list'))buildDecisionPanel();buildTracks();}).catch(()=>metadata.delete(s.asset_id));
@@ -527,6 +652,8 @@
     // Capture prevents the legacy keyboard listener from cutting while typing or turning Ctrl+S into Split.
     document.addEventListener('keydown',e=>{
         if(currentView!=='editor')return;
+        if(e.target.closest?.('button,summary,a') && ['Space','Enter'].includes(e.code)){e.stopImmediatePropagation();return;}
+        if(more.matches(':popover-open')){e.stopImmediatePropagation();return;}
         if(e.target.closest?.('input,textarea,select,[contenteditable="true"]')){e.stopImmediatePropagation();return;}
         if(document.querySelector('.modal-overlay.open'))return;
         e.stopImmediatePropagation(); const mod=e.ctrlKey||e.metaKey;

@@ -85,3 +85,34 @@ def lookup(prompt, fallback_query=None):
             result['failure_reason'] = 'invalid_response'
             break
     return result
+
+
+def combined(prompt, fallback_query=None):
+    result=lookup(prompt,fallback_query)
+    query=result['query']
+    result['academic_status']='unavailable'
+    if not query:
+        return result
+    try:
+        response=requests.get('https://api.openalex.org/works',params={
+            'search':query,'per-page':5,'select':'id,title,abstract_inverted_index,is_retracted'},
+            timeout=(3,5),headers={'User-Agent':'SmartEditStudentProject/1.0'})
+        response.raise_for_status()
+        for row in response.json()['results'][:5]:
+            url=row.get('id','')
+            title=row.get('title','')
+            if row.get('is_retracted') or not title or not re.fullmatch(r'https://openalex.org/W[0-9]+',url):
+                continue
+            words={i:w for w,indices in (row.get('abstract_inverted_index') or {}).items()
+                   for i in indices if type(i)==int and 0<=i<180}
+            excerpt=' '.join(words[i] for i in sorted(words))[:1050]
+            if not excerpt or not (_relevance_score(query,title,excerpt)>=min(2,len(query.split())) or query.casefold() in title.casefold()):
+                continue
+            result['sources'].append(dict(title=title[:200],url=url,excerpt=excerpt))
+            result.update(provider='Wikipedia and OpenAlex' if len(result['sources'])>1 else 'OpenAlex',
+                          status='retrieved',academic_status='retrieved',note='Check the source before publishing claims.')
+            result.pop('failure_reason',None)
+            break
+    except (requests.RequestException,ValueError,KeyError,TypeError,AttributeError):
+        pass
+    return result

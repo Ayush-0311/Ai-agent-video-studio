@@ -32,7 +32,7 @@ class DubbingTests(unittest.TestCase):
     def setUp(self):
         configured=patch.object(studio,'settings',return_value=studio.Settings(image_url='https://bridge.test'))
         configured.start();self.addCleanup(configured.stop)
-        ready=Mock();ready.json.return_value={'voice_ready':True}
+        ready=Mock();ready.json.return_value={'voice_ready':True,'voice_engine':'omnivoice'}
         health=patch.object(studio.requests,'get',return_value=ready)
         health.start();self.addCleanup(health.stop)
         # TTS fixtures are tones; alignment fixtures represent known speech times.
@@ -105,6 +105,23 @@ class DubbingTests(unittest.TestCase):
         for reply in [{'segments':[]},{'segments':[{'id':'a','text':'x'},{'id':'a','text':'y'}]}, {'segments':[{'id':'a','text':''},{'id':'b','text':'y'}]}]:
             with self.assertRaises(ValueError):
                 dubbing.translate(parts,'en','hi',lambda *args,**kwargs:reply)
+    def test_music_and_lips_use_separate_tracks(self):
+        import dub_media
+        request=self.request().model_copy(update={'preserve_background':True,'auto_lipsync':True})
+        jid=self.job(request)
+        def soundtrack(studio,jid,source,folder,voice,duration):
+            import shutil
+            return shutil.copyfile(voice,folder/'mixed.wav')
+        def lips(studio,jid,source,folder,voice,duration):
+            self.assertEqual(voice.name,'dub.wav')
+            self.assertTrue((folder/'mixed.wav').exists())
+            return source,{'synced_frames':40,'speech_frames':40}
+        with patch.dict(studio.ENV,{'get_whisper_model':self.whisper}),patch.object(studio,'chat',side_effect=self.translate),patch.object(studio,'voice_asset',side_effect=self.voice),patch.object(dub_media,'soundtrack',side_effect=soundtrack),patch.object(dub_media,'lips',side_effect=lips):
+            result=dubbing.dub(jid,request,studio)
+        notes=result['project']['production_notes']['dubbing']
+        self.assertTrue(notes['background_preserved'])
+        self.assertEqual(notes['lip_sync']['synced_frames'],40)
+
     def test_endpoint_checks_language_and_queues_dub(self):
         client=TestClient(main.app);req=self.request()
         with patch.object(studio,'queue',return_value={'id':'test'}) as queue:

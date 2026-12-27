@@ -9,10 +9,59 @@ app.whenReady().then(async()=>{
  try{
   await win.loadFile(path.resolve(__dirname,'../index.html'));
   await win.webContents.executeJavaScript(`window.fetch=async url=>new Response(JSON.stringify(/\\/(projects|jobs)$/.test(new URL(url).pathname)?[]:{}));void 0;`);
+  await new Promise(r=>setTimeout(r,750));
+  win.setContentSize(1440,900);
+  await win.webContents.executeJavaScript(`(async()=>{
+    window.fetch=async url=>{
+      const route=new URL(url).pathname.split('/').pop();
+      const projects=['Solar energy at home','जंगल की कहानी','A little fox and a star','The science of rain'].map((title,i)=>({id:String(i),title,language:i===1?'hi':'en',aspect_ratio:i===2?'9:16':'16:9',scenes:[]}));
+      const jobs=[{project_id:'0',kind:'generate',status:'completed',result:{project:projects[0],video_url:'/example'}}];
+      return new Response(JSON.stringify(route==='projects'?projects:route==='jobs'?jobs:{}));
+    };
+    goTo('dashboard');await refreshStudioProjects();
+  })()`);
+  for (const page of ['dashboard','prompt']){
+    if(page==='prompt')await win.webContents.executeJavaScript("openCreationPath('ai'); document.getElementById('colab-url-input').value='';document.getElementById('colab-connect-msg').style.display='none';");
+    await new Promise(r=>setTimeout(r,450));
+    if(page==='prompt') await win.webContents.executeJavaScript("document.getElementById('colab-connect-msg').style.display='none';");
+    fs.writeFileSync(path.join(out,'design-'+page+'.png'),(await win.webContents.capturePage()).toPNG());
+  }
+  await win.webContents.executeJavaScript(`(()=>{
+    const search=document.getElementById('project-search'),filter=document.getElementById('project-filter');
+    search.value='जंगल';search.dispatchEvent(new Event('input'));
+    if(document.querySelectorAll('.project-row[data-status]:not([hidden])').length!==1)throw Error('Project search failed');
+    search.value='';filter.value='draft';filter.dispatchEvent(new Event('change'));
+    if(document.querySelectorAll('.project-row[data-status]:not([hidden])').length!==3)throw Error('Draft filter failed');
+    filter.value='all';filter.dispatchEvent(new Event('change'));
+    window.fetch=async url=>new Response(JSON.stringify(['projects','jobs'].includes(new URL(url).pathname.split('/').pop())?[]:{}));
+  })()`);
   for(const [width,height] of [[1253,850],[1024,650],[800,600]]){
    win.setContentSize(width,height);
-   for(const view of ['upload','settings','agents','library','dashboard','editor']){
-    await win.webContents.executeJavaScript(`goTo(${JSON.stringify(view)});`);
+   for(const view of ['prompt','upload','settings','agents','library','dashboard','editor']){
+    if(view==='prompt') await win.webContents.executeJavaScript("openCreationPath('ai');");
+    else if(view==='upload') await win.webContents.executeJavaScript(`(()=>{
+      openCreationPath('import');
+      const action=document.getElementById('upload-action-label').parentElement;
+      if(!action.disabled || document.getElementById('generation-panel').offsetWidth)throw Error('Wrong import state');
+      handleFileChosen(new File(['test'],'A day in the mountains.mp4',{type:'video/mp4'}));
+      if(action.disabled || document.querySelectorAll('#dz-file-ready button').length!==1)throw Error('Ambiguous import actions');
+      resetFileSelection();
+    })()`);
+    else if(view==='editor') await win.webContents.executeJavaScript(`(()=>{
+      const S=SmartEditStudio;
+      S.loadProject({...S.fresh(),title:'A day in the mountains',scenes:[{id:S.uid(),text:'The first light reaches the mountain peaks.',visual_prompt:'Mountain sunrise',media_kind:'image',start:0,end:10,speed:1}]});
+      document.getElementById('edit-range').click();
+      if(!document.querySelector('#range-panel[open]'))throw Error('Range editor inaccessible');
+      document.getElementById('range-panel').open=false;
+      const menu=document.getElementById('more-tools');
+      document.getElementById('more-tools-button').click();
+      if(!menu.matches(':popover-open') || !document.getElementById('editor-paste').offsetWidth)throw Error('More tools inaccessible');
+      menu.hidePopover();
+      document.querySelector('#assistant-drawer summary').click();
+      if(!document.getElementById('ed-nl-input').offsetWidth)throw Error('Assistant inaccessible');
+      document.getElementById('assistant-drawer').open=false;
+    })()`);
+    else await win.webContents.executeJavaScript(`goTo(${JSON.stringify(view)});`);
     await new Promise(r=>setTimeout(r,350));
     const details=await win.webContents.executeJavaScript(`(()=>{
      const view=document.querySelector('.view.active');

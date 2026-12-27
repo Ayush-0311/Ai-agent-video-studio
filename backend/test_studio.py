@@ -20,7 +20,7 @@ class StudioTests(unittest.TestCase):
                             image_url='https://bridge.invalid',bridge_token='private-token')
         tags=Mock(status_code=200); tags.json.return_value={'models':[{'name':'qwen3.5:9b'}]}
         bridge=Mock(status_code=200); bridge.json.return_value={
-            'image_ready':True,'voice_ready':True,'edit_planner_ready':False,
+            'image_ready':True,'voice_ready':True,'voice_engine':'omnivoice','edit_planner_ready':False,
             'planner_error':'Ollama runner terminated.', 'video_available':True}
         recovery=Mock(status_code=503,text='')
         recovery.json.return_value={'detail':'runner still unavailable; Bearer private-token at https://bridge.invalid/api/chat'}
@@ -43,7 +43,7 @@ class StudioTests(unittest.TestCase):
         studio.remember_planner(cfg,False,'Earlier 503: model runner terminated.')
         tags=Mock(status_code=200); tags.json.return_value={'models':[{'name':'qwen3.5:9b'}]}
         bridge=Mock(status_code=200); bridge.json.return_value={
-            'image_ready':True,'voice_ready':True,'edit_planner_ready':True,'planner_error':''}
+            'image_ready':True,'voice_ready':True,'voice_engine':'omnivoice','edit_planner_ready':True,'planner_error':''}
         recovery=Mock(status_code=200); recovery.json.return_value={'planner_ready':True}
         with patch.object(studio,'settings',return_value=cfg), patch.object(studio,'headers',return_value={}), \
              patch.object(studio.requests,'get',side_effect=[tags,bridge]), \
@@ -116,6 +116,15 @@ class StudioTests(unittest.TestCase):
                 studio.plan(self.job(p),p)
         chat.assert_not_called()
         self.assertEqual(p.scenes,[])
+
+    def test_uhd_export(self):
+        p=studio.Project(resolution='2160p',narration=False,captions=True,
+                         scenes=[studio.Scene(asset_id=self.video_meta['id'],media_kind='video',end=.6,text='UHD')])
+        jid=self.job(p)
+        studio.render(jid,p)
+        path=self.root/'renders'/jid/'final.mp4'
+        video=next(s for s in studio.probe(path)['streams'] if s['codec_type']=='video')
+        self.assertEqual((video['width'],video['height'],video['nb_frames']),(3840,2160,'18'))
 
     def test_ready_sixty_second_export_music_overlay_and_silent_slots(self):
         from test_ready_script import SAMPLE
@@ -475,6 +484,8 @@ class StudioTests(unittest.TestCase):
             result = studio.plan(self.job(p), p)
         self.assertEqual(json.loads(chat.call_args_list[0].args[1])['references'], references)
         self.assertEqual(result['production_notes']['research'], references)
+        self.assertTrue(result['scenes'][0]['slide_title'])
+        self.assertEqual(result['scenes'][0]['slide_points'],[result['scenes'][0]['text']])
         self.assertIn('concrete everyday example', chat.call_args_list[0].args[0])
         p.research = False
         with patch.object(studio.explainer_research, 'lookup') as lookup, patch.object(studio,'chat',side_effect=self.agent_reply({'scenes':[{'text':'सरल व्याख्या।','visual_prompt':'Supporting illustration'}]})):
@@ -549,6 +560,54 @@ class StudioTests(unittest.TestCase):
                     'characters':[]} for s in scenes]}
             return draft
         return reply
+
+    def test_auto_specialists_plan_dialogue_and_export_downloads(self):
+        p=studio.Project(prompt='A calm interview about solar panels',research=False,resolution='720p')
+        draft={'title':'Solar energy','opening_hook':'Can sunlight power a home?', 'scenes':[
+            {'text':'How does it work?', 'visual_prompt':'Sunlight on a rooftop solar panel'},
+            {'text':'Solar cells generate electricity.', 'visual_prompt':'Solar cells connected to a home'}]}
+        with patch.object(studio,'chat',side_effect=self.agent_reply(draft)):
+            studio.plan(self.job(p),p)
+        self.assertTrue(p.scenes[0].text.startswith(draft['opening_hook']))
+        self.assertIn('detail close-up',p.scenes[1].visual_prompt)
+        self.assertEqual([studio.auto_specialists.speaker(p,s,'female') for s in p.scenes],['female','male'])
+        p.script_voice_gender='female'
+        with patch.object(studio,'voice_asset',return_value=True) as synth, \
+             patch.object(studio,'audible',return_value=True),patch.object(studio,'probe',return_value={'format':{'duration':4}}):
+            for scene in p.scenes:
+                studio.scene_voice(p,scene,self.root/'dialogue-test','Dialogue')
+            self.assertEqual([call.args[3].voice_gender for call in synth.call_args_list],['female','male'])
+        # Render known local media so no external service is needed.
+        for s in p.scenes:
+            s.asset_id=self.video_meta['id'];s.media_kind='video';s.end=2
+        jid=self.job(p)
+        studio.worker(jid,studio.render,p)
+        job=studio.JOBS[jid]
+        self.assertEqual(job['status'],'completed',job.get('error'))
+        extras=job['result']['extras']
+        self.assertEqual(set(extras),{'thumbnail','publishing'})
+        self.assertEqual(self.client.get(extras['thumbnail']).content[:2],b'\xff\xd8')
+        self.assertEqual(self.client.get(extras['publishing']).json()['title'],'Solar energy')
+        self.assertEqual(self.client.get('/api/studio/jobs/'+jid+'/file/highlight').status_code,404)
+
+    def test_auto_specialists_respect_explicit_modes_and_frame_rounding(self):
+        auto=studio.auto_specialists
+        p=studio.Project(prompt='No dialogue and no hook',scene_mode='auto')
+        self.assertFalse({'conversation_mode','viral_hook'} & auto.route(p,{}).keys())
+        p.scene_mode='ready'
+        self.assertFalse(auto.route(p,{}))
+        p.scene_mode='auto';p.generation_mode='avatar'
+        self.assertTrue({'avatar_generator','slide_generator'} <= auto.route(p,{}).keys())
+        timeline=[{'start':0,'end':10.733,'text':'Hello?','overlay_text':''},
+                  {'start':10.733,'end':19.999,'text':'Yes.','overlay_text':''}]
+        commands=[]
+        def fail(args,**kwargs):
+            commands.append(args[-1])
+            raise RuntimeError('optional encoder failed')
+        with tempfile.TemporaryDirectory() as tmp:
+            saved=auto.publish(p,timeline,Path(tmp),self.ff,fail,Mock(),Mock(),Mock())
+        self.assertEqual(list(saved),['publishing'])
+        self.assertEqual([Path(c).name for c in commands],['thumbnail.jpg','highlight.mp4'])
 
     def test_api_validation_and_persistence(self):
         p = studio.Project(scenes=[studio.Scene(asset_id=self.video_meta['id'],media_kind='video',end=2)])
@@ -638,7 +697,7 @@ class StudioTests(unittest.TestCase):
                         self.assertEqual(len(writer_calls),2)
                         for call in writer_calls:
                             schema=call.kwargs['response_schema']
-                            self.assertEqual(schema['required'],['title','scenes'])
+                            self.assertCountEqual(schema['required'],['title','scenes','opening_hook'])
                             scene_schema=schema['properties']['scenes']
                             self.assertEqual(scene_schema['maxItems'],count if mode in ('hybrid','motion') else 30)
                             self.assertIn('text',scene_schema['items']['required'])
@@ -1004,6 +1063,35 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(result['time_saved_seconds'],8)
         self.assertEqual(result['status'],'command_ready')
 
+    def test_voice_agent_uses_script_gender_without_changing_saved_voice(self):
+        cfg=studio.Settings(voice_gender='male',voice_profile='hi-madhur')
+        with patch.object(studio,'settings',return_value=cfg), patch.object(studio,'voice_asset',return_value=True) as synth, \
+             patch.object(studio,'audible',return_value=True), patch.object(studio,'probe',return_value={'format':{'duration':2}}):
+            response=self.client.post('/api/studio/voice-preview',json={
+                'text':'नमस्ते','language':'hi','script_voice_gender':'female'})
+        self.assertEqual(response.status_code,200)
+        voice=synth.call_args.args[3]
+        self.assertEqual((voice.voice_gender,voice.voice_profile),('female','auto'))
+        self.assertEqual(cfg.voice_gender,'male')
+
+    def test_caption_agents_keep_overlay_motion_and_final_fade(self):
+        from types import SimpleNamespace
+        scene=studio.Scene(asset_id=self.video_meta['id'],media_kind='video',start=.5,end=2.5,
+                           overlay_text='Title',fade_out=True,effects={'region':'blur','x':0,'end_x':1})
+        model=Mock()
+        model.transcribe.return_value=([SimpleNamespace(start=.5,end=1,text='First'),
+                                        SimpleNamespace(start=2,end=2.5,text='Second')],None)
+        with patch.dict(studio.ENV,{'get_whisper_model':lambda:model}):
+            for cut in (False,True):
+                p=studio.Project(scenes=[scene.model_copy(deep=True)])
+                a,b=studio.transcribe(self.job(p),studio.TranscribeRequest(
+                    project=p,scene_id=scene.id,remove_silence=cut))['scenes']
+                self.assertEqual([a['overlay_text'],b['overlay_text']],['Title','Title'])
+                self.assertEqual([a['fade_out'],b['fade_out']],[False,True])
+                self.assertEqual(a['effects']['end_x'],.25 if cut else .75)
+                self.assertEqual(b['effects']['x'],.75)
+                self.assertEqual(b['effects']['region'],'blur')
+
     def test_speech_transcription_preserves_source_and_can_remove_gaps(self):
         from types import SimpleNamespace
         p=studio.Project(scenes=[studio.Scene(asset_id=self.video_meta['id'],media_kind='video',start=0,end=3)])
@@ -1052,7 +1140,7 @@ class StudioTests(unittest.TestCase):
         from types import SimpleNamespace
         encoded = self.root/'voice-fixture.mp3'
         studio.run([self.ff,'-y','-v','error','-i',str(self.music),str(encoded)])
-        response = SimpleNamespace(status_code=200,headers={'content-type':'audio/mpeg'},content=encoded.read_bytes(),raise_for_status=lambda:None)
+        response = SimpleNamespace(status_code=200,headers={'content-type':'audio/mpeg','X-SmartEdit-Voice-Provider':'omnivoice'},content=encoded.read_bytes(),raise_for_status=lambda:None)
         cfg=studio.Settings(voice_engine='bridge',image_url='https://example.test',bridge_token='test-token',voice_gender='female',speech_rate=-10)
         with patch.object(studio,'settings',return_value=cfg),patch.object(studio.requests,'post',return_value=response) as post:
             self.assertTrue(studio.voice_asset('नमस्ते','hi',self.root/'voice-output.mp3'))
@@ -1061,7 +1149,7 @@ class StudioTests(unittest.TestCase):
 
     def test_bridge_bad_audio_never_becomes_cached_speech(self):
         from types import SimpleNamespace
-        response=SimpleNamespace(status_code=200,headers={'content-type':'audio/mpeg'},content=b'not audio',raise_for_status=lambda:None)
+        response=SimpleNamespace(status_code=200,headers={'content-type':'audio/mpeg','X-SmartEdit-Voice-Provider':'omnivoice'},content=b'not audio',raise_for_status=lambda:None)
         output=self.root/'invalid-voice.mp3'
         with patch.object(studio,'settings',return_value=studio.Settings(voice_engine='bridge',image_url='https://example.test')),patch.object(studio.requests,'post',return_value=response):
             with self.assertRaisesRegex(RuntimeError,'decoded'):

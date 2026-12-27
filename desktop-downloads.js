@@ -5,7 +5,7 @@ const path = require('path');
 function isExport(url) {
     try {
         const parsed = new URL(url);
-        return parsed.origin === 'http://127.0.0.1:8000' && /^\/api\/studio\/jobs\/[a-f0-9]{32}\/file\/(video|subtitles|metadata)$/.test(parsed.pathname);
+        return parsed.origin === 'http://127.0.0.1:8000' && /^\/api\/studio\/jobs\/[a-f0-9]{32}\/file\/(video|subtitles|metadata|thumbnail|publishing|highlight)$/.test(parsed.pathname);
     } catch { return false; }
 }
 

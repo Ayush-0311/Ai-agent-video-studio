@@ -1641,7 +1641,7 @@ def synthesize_voice(request: VoiceSynthesisRequest) -> dict[str, Any]:
         return {
             "status": "completed",
             "agent": "Voice Agent",
-            "engine": "colab-bridge" if studio.settings().voice_engine == "bridge" else "edge-tts",
+            "engine": "omnivoice",
             "language": request.language,
             "text_length": len(request.text),
             "audio_base64": audio_b64,
@@ -3037,7 +3037,7 @@ def orchestrate(request: ScriptGenerationRequest) -> dict[str, Any]:
 def agents_status() -> dict[str, Any]:
     import studio
     voice_cfg = studio.settings()
-    voice_configured = bool(voice_cfg.image_url) if voice_cfg.voice_engine == "bridge" else studio.narration.available()
+    voice_configured = studio.local_setup.speech_ready() if voice_cfg.compute_mode=="local" else bool(voice_cfg.image_url)
     return {
         "status": "online",
         "total_agents": 28,
@@ -3048,7 +3048,7 @@ def agents_status() -> dict[str, Any]:
             {"id": 4,  "agent_id": "slide_generator",    "name": "Slide Generator Agent",      "endpoint": "/api/v1/generate-slides",        "status": "active", "requires": "Ollama"},
             {"id": 5,  "agent_id": "image_generator",    "name": "Image Generator Agent",      "endpoint": "/api/v1/generate-image-prompt",  "status": "active", "requires": "Ollama"},
             {"id": 6,  "agent_id": "avatar_generator",   "name": "Avatar Generator Agent",     "endpoint": "/api/v1/generate-avatar-prompt", "status": "active", "requires": "Ollama"},
-            {"id": 7,  "agent_id": "voice",              "name": "Voice Agent",                "endpoint": "/api/v1/synthesize-voice",       "status": "configured" if voice_configured else "needs_configuration", "requires": "connected Colab voice bridge" if voice_cfg.voice_engine == "bridge" else "edge-tts"},
+            {"id": 7,  "agent_id": "voice",              "name": "Voice Agent",                "endpoint": "/api/v1/synthesize-voice",       "status": "configured" if voice_configured else "needs_configuration", "requires": "OmniVoice (local or Colab)"},
             {"id": 8,  "agent_id": "lip_sync",           "name": "Lip-Sync Agent",             "endpoint": "/api/v1/lip-sync-info",          "status": "active"},
             {"id": 9,  "agent_id": "caption",            "name": "Caption Agent (Whisper)",    "endpoint": "/api/v1/generate-video",         "status": "active", "requires": "faster-whisper"},
             {"id": 10, "agent_id": "compositor",          "name": "Compositor Agent",           "endpoint": "/api/v1/composite-video",        "status": "active" if ffmpeg_available() else "ffmpeg_missing"},
@@ -3077,7 +3077,7 @@ def agents_status() -> dict[str, Any]:
             "whisper_model": WHISPER_MODEL,
             "ffmpeg_available": ffmpeg_available(),
             "gtts_available": GTTS_AVAILABLE,
-            "voice_engine": voice_cfg.voice_engine,
+            "voice_engine": "omnivoice",
             "voice_configured": voice_configured,
             "deep_translator_available": DEEP_TRANSLATOR_AVAILABLE,
         }

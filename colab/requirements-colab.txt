@@ -14,3 +14,8 @@ imageio[ffmpeg]>=2.37,<3
 edge-tts>=7.2.8,<8
 numpy>=1.26,<3
 scipy>=1.13,<2
+faster-whisper==1.2.0
+onnxruntime>=1.20,<2
+opencv-python-headless>=4.11,<5
+playwright>=1.50,<2
+pydantic>=2.7,<3
