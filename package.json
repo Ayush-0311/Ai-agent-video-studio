@@ -1,12 +1,12 @@
 {
   "name": "smartedit-ai",
-  "version": "1.0.0",
+  "version": "1.0.0-beta",
   "description": "SmartEditAI - local video editor and connected AI video studio",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder",
+    "dist": "python scripts/package_runtime.py && electron-builder --win nsis --x64 --publish never",
     "test": "node tests/run-checks.cjs",
     "test:audit": "node tests/run-checks.cjs audit editor"
   },
@@ -20,22 +20,47 @@
     "appId": "com.smarteditai.studio",
     "productName": "SmartEdit AI",
     "directories": {
-      "output": "dist"
+      "output": "dist/release"
     },
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "signAndEditExecutable": false
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": false
     },
     "files": [
-      "**/*",
-      "!**/dist/*"
-    ]
+      "main.js",
+      "desktop-*.js",
+      "index.html",
+      "agents/*.js",
+      "frontend/*.js",
+      "frontend/api/*.js",
+      "frontend/styles/*.css",
+      "scripts/cartoon.*"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/runtime.zip",
+        "to": "runtime.zip"
+      }
+    ],
+    "artifactName": "SmartEdit-Setup-${version}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Ayush-0311",
+        "repo": "Ai-agent-video-studio",
+        "releaseType": "prerelease",
+        "channel": "beta"
+      }
+    ],
+    "compression": "store"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "three": "^0.180.0"
   }
 }

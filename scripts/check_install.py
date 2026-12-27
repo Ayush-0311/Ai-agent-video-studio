@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import os
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'backend'))
@@ -21,7 +22,7 @@ def main():
         raise RuntimeError('FFprobe is missing. Install the complete FFmpeg package and add its bin folder to PATH.')
     for binary in (str(ffmpeg), ffprobe):
         subprocess.run([binary, '-version'], check=True, capture_output=True, timeout=10)
-    for relative in ('node_modules/electron/dist/electron.exe', 'index.html',
+    for relative in (os.getenv('SMARTEDIT_ELECTRON','node_modules/electron/dist/electron.exe'), 'index.html',
                      'node_modules/three/build/three.module.js','scripts/cartoon.cjs','scripts/cartoon.mjs',
                      'scripts/cartoon.html','backend/cartoon_speech.py','backend/local_setup.py',
                      'frontend/api/studio-integration.js', 'frontend/api/timeline-editor.js',

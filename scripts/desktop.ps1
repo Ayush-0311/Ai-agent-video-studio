@@ -53,6 +53,11 @@ try {
         Write-Host 'SmartEdit backend stopped. Saved projects remain on disk.'
         exit 0
     }
+    if ($env:SMARTEDIT_ELECTRON) {
+        $pythonExe = Join-Path $projectRoot "python-$env:SMARTEDIT_VERSION\python.exe"
+        & $pythonExe (Join-Path $PSScriptRoot 'prepare_media.py')
+        if ($LASTEXITCODE -ne 0) { throw 'Media setup failed. Check internet access and retry.' }
+    }
     if (!(Test-Path -LiteralPath $pythonExe)) { throw 'Run the first-time SETUP file before launching.' }
     & $pythonExe (Join-Path $PSScriptRoot 'check_install.py')
     if ($LASTEXITCODE -ne 0) { throw 'Runtime check failed. See the error above; run SETUP after fixing missing prerequisites.' }

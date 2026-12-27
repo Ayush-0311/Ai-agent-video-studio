@@ -235,6 +235,8 @@ def speech_batch(project,cache,runtime,ff):
 
 def render(ff,path,w,h,seconds,brief,check,speech=None):
     exe=ROOT/'node_modules/electron/dist'/('electron.exe' if os.name=='nt' else 'electron')
+    if os.getenv('SMARTEDIT_ELECTRON'):
+        exe=Path(os.environ['SMARTEDIT_ELECTRON'])
     if not exe.exists() or not (ROOT/'node_modules/three/build/three.module.js').exists():
         raise ValueError('Run SmartEdit setup again to install Electron and Three.js.')
     spec=dict(describe(brief),w=w,h=h,count=round(24*seconds),seconds=seconds)
@@ -253,7 +255,7 @@ def render(ff,path,w,h,seconds,brief,check,speech=None):
         folder=Path(tmp)
         job=folder/'scene.json'
         job.write_text(json.dumps(spec),encoding='utf8')
-        proc=subprocess.Popen([str(exe),str(ROOT/'scripts/cartoon.cjs'),tmp],
+        proc=subprocess.Popen([str(exe),'--smartedit-cartoon' if os.getenv('SMARTEDIT_ELECTRON') else str(ROOT/'scripts/cartoon.cjs'),tmp],
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
             started=time.time()

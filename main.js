@@ -38,23 +38,62 @@ function createWindow () {
   // mainWindow.webContents.openDevTools();
 }
 
+if (app.isPackaged && process.argv[1] === '--smartedit-cartoon') {
+  require('./scripts/cartoon.cjs');
+} else if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+const run = require('util').promisify(execFile);
+const fs = require('fs/promises');
+function updates() {
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.allowPrerelease = true;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('error', e => console.warn('Update check failed', e.message));
+  const check = () => autoUpdater.checkForUpdates().catch(e => console.warn(e.message));
+  check();
+  setInterval(check, 6 * 3600000).unref();
+}
 app.whenReady().then(async () => {
+  let root = __dirname, splash;
+  const env = {...process.env};
+  const verify = app.isPackaged && process.argv.includes('--verify-install');
+
   // Direct Electron/npm launches must perform the same backend check as the launcher.
   try {
+    if (app.isPackaged) {
+      root = verify ? await fs.mkdtemp(path.join(app.getPath('temp'), 'SmartEdit Test ')) :
+        path.join(process.env.LOCALAPPDATA, 'SmartEdit AI', 'studio');
+      await fs.mkdir(root, {recursive:true});
+      Object.assign(env, {SMARTEDIT_ELECTRON:process.execPath, SMARTEDIT_VERSION:app.getVersion(),
+        PYTHONNOUSERSITE:'1', PYTHONUTF8:'1', PYTHONPATH:'', PYTHONHOME:''});
+      splash = new BrowserWindow({width:510,height:190,frame:false,show:!verify,backgroundColor:'#101827'});
+      await splash.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<body style="font:16px Segoe UI;background:#101827;color:white;padding:20px"><h2>Starting SmartEdit AI</h2>Preparing video tools. First launch may download FFmpeg (114 MiB). Please keep your internet connected.</body>'));
+      const marker = path.join(root,'.installed');
+      if ((await fs.readFile(marker,'utf8').catch(()=>'')) !== app.getVersion()) {
+        await run(path.join(process.env.SystemRoot,'System32','tar.exe'), ['-xf',path.join(process.resourcesPath,'runtime.zip'),'-C',root],{windowsHide:true});
+      }
+    }
     await new Promise((resolve, reject) => {
       execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-        path.join(__dirname, 'scripts', 'desktop.ps1'), '-Action', 'Backend'],
-      { cwd: __dirname, windowsHide: true, timeout: 150000 }, (error, stdout, stderr) => {
+        path.join(root, 'scripts', 'desktop.ps1'), '-Action', verify ? 'Check' : 'Backend'],
+      { cwd: root, env, windowsHide: true, timeout: 900000 }, (error, stdout, stderr) => {
         if (error) reject(new Error((stdout + '\n' + stderr).trim() || error.message));
         else resolve();
       });
     });
+    if (app.isPackaged) await fs.writeFile(path.join(root,'.installed'),app.getVersion());
+    if (verify) return app.exit(0);
   } catch (error) {
+    if (verify) { await fs.writeFile(path.join(root,'error.log'),error.message); return app.exit(1); }
     dialog.showErrorBox('SmartEdit could not start the video backend', error.message);
     app.quit();
     return;
   }
   createWindow();
+  if (splash) splash.destroy();
+  if (app.isPackaged) updates();
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -64,3 +103,4 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', function () {
   if (process.platform !== 'darwin') app.quit();
 });
+}
