@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, screen } = require('electron');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const path = require('path');
 const attachDownloads = require('./desktop-downloads');
 const attachUnsavedProtection = require('./desktop-unsaved');
@@ -76,11 +76,21 @@ app.whenReady().then(async () => {
       }
     }
     await new Promise((resolve, reject) => {
-      execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+      const launcher = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
         path.join(root, 'scripts', 'desktop.ps1'), '-Action', verify ? 'Check' : 'Backend'],
-      { cwd: root, env, windowsHide: true, timeout: 900000 }, (error, stdout, stderr) => {
-        if (error) reject(new Error((stdout + '\n' + stderr).trim() || error.message));
-        else resolve();
+      { cwd: root, env, windowsHide: true, timeout: 900000, stdio: ['ignore','pipe','pipe'] });
+      let output = '';
+      const capture = data => { output = (output + data).slice(-8192); };
+      launcher.stdout.on('data', capture);
+      launcher.stderr.on('data', capture);
+      launcher.once('error', reject);
+      // Windows may keep inherited pipes open for the lifetime of uvicorn.
+      // PowerShell exits only after verifying backend ownership and health.
+      launcher.once('exit', code => {
+        launcher.stdout.destroy();
+        launcher.stderr.destroy();
+        if (code === 0) resolve();
+        else reject(new Error(output.trim() || 'Backend startup failed or timed out.'));
       });
     });
     if (app.isPackaged) await fs.writeFile(path.join(root,'.installed'),app.getVersion());
